@@ -3,7 +3,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use seiri_cli::core::defs::{GraphNode, Language};
 use seiri_cli::core::resolvers::GraphBuilder;
 use seiri_cli::diff::{self, CheckRules};
-use seiri_cli::discovery::{detect_project_languages, walk_directory};
+use seiri_cli::discovery::{WalkOptions, detect_project_languages, walk_directory};
 use seiri_cli::export::{self, ExportFormat};
 use seiri_cli::parsers;
 use seiri_cli::report::GraphReport;
@@ -51,6 +51,9 @@ struct GlobalArgs {
     /// Ignore .gitignore files
     #[arg(long, global = true)]
     no_gitignore: bool,
+    /// Include vendored dependencies, such as node_modules and third-party sources
+    #[arg(long, global = true)]
+    include_vendored: bool,
 }
 
 #[derive(Subcommand)]
@@ -359,7 +362,13 @@ fn build_project_graph(global: &GlobalArgs) -> Result<ProjectGraph, String> {
     }
 
     let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-    let files_to_process = walk_directory(&root, global.no_gitignore);
+    let files_to_process = walk_directory(
+        &root,
+        WalkOptions {
+            no_gitignore: global.no_gitignore,
+            include_vendored: global.include_vendored,
+        },
+    );
     let detected_languages = detect_project_languages(&files_to_process, &mut language_files)
         .ok_or_else(|| "No supported language files found in the project".to_string())?;
 
@@ -603,6 +612,17 @@ mod tests {
             assert!(args.global.no_gitignore, "{argv:?}");
             assert!(matches!(args.command, Some(Command::Export(_))), "{argv:?}");
         }
+    }
+
+    #[test]
+    fn include_vendored_is_a_global_flag() {
+        assert!(!parse(&[]).global.include_vendored);
+        assert!(parse(&["--include-vendored"]).global.include_vendored);
+        assert!(
+            parse(&["export", "out.svg", "--include-vendored"])
+                .global
+                .include_vendored
+        );
     }
 
     #[test]
@@ -853,7 +873,13 @@ mod tests {
         fs::write(&python_file, "def main():\n    return 0\n").unwrap();
 
         let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-        let files_to_process = walk_directory(temp_dir.path(), true);
+        let files_to_process = walk_directory(
+            temp_dir.path(),
+            WalkOptions {
+                no_gitignore: true,
+                ..WalkOptions::new()
+            },
+        );
         detect_project_languages(&files_to_process, &mut language_files);
 
         let parsed = parse_project_files(&language_files, false);
@@ -999,7 +1025,13 @@ mod tests {
 
         // Parse all C++ files
         let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-        let files_to_process = walk_directory(temp_dir.path(), true);
+        let files_to_process = walk_directory(
+            temp_dir.path(),
+            WalkOptions {
+                no_gitignore: true,
+                ..WalkOptions::new()
+            },
+        );
         detect_project_languages(&files_to_process, &mut language_files);
 
         // Only process C++ files
@@ -1142,7 +1174,13 @@ mod tests {
 
         // Parse files
         let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-        let files_to_process = walk_directory(temp_dir.path(), true);
+        let files_to_process = walk_directory(
+            temp_dir.path(),
+            WalkOptions {
+                no_gitignore: true,
+                ..WalkOptions::new()
+            },
+        );
         let detected_languages = detect_project_languages(&files_to_process, &mut language_files)
             .expect("Should detect languages");
 

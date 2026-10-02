@@ -97,6 +97,8 @@ seiri update
 * `-v`/`--verbose` - Show detailed logging about file detection and parsing
 * `--no-gitignore` - Do not respect `.gitignore` file if present
 * `-f`/`--force` - Overwrite an existing export file without prompting
+* `--include-vendored` - Also analyze vendored dependencies such as `node_modules` and `third_party`, which are skipped by default
+* `--update` - Update the binary to the latest GitHub release
 
 ### Interactive GUI
 
