@@ -410,7 +410,14 @@ fn build_project_graph(global: &GlobalArgs) -> Result<ProjectGraph, String> {
         .ok_or_else(|| "No supported language files found in the project".to_string())?;
 
     // Parse files and collect Nodes, indexed by file path
-    let cache = (!global.no_cache).then(|| parsers::ParseCache::load(&root));
+    let cache = if global.no_cache {
+        None
+    } else {
+        parsers::ParseCache::load(&root)
+    };
+    if verbose && !global.no_cache && cache.is_none() {
+        println!("No cache directory available; every file will be parsed.");
+    }
     let (outcome, _cache) = parse_project_files(&language_files, cache, verbose);
     let node_map = outcome.into_nodes();
 
