@@ -73,6 +73,16 @@ seiri <path> [gui|<export_path>] [-v|--verbose]
 * `--no-gitignore` - Do not respect `.gitignore` file if present
 * `--update` - Update the binary to the latest GitHub release
 
+### Interactive GUI
+
+The GUI is laid out like a code editor. The activity bar on the left switches the side bar between the **Explorer** (a filterable file tree; click a file to select and center it) and **Analysis** (cycles, chokepoints, and modularity). Selecting a node opens its details on the right. The status bar shows project totals, the current layout, and zoom. Click the sun/moon icon to switch between dark and light themes; the GUI follows your OS setting by default.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+B` (`Cmd+B` on macOS) | Toggle the side bar |
+| `F` | Fit the graph to the view |
+| `Esc` | Clear the selection |
+
 ## Supported Languages
 
 * Rust
@@ -89,3 +99,5 @@ Make sure to follow the guidelines laid out in [CONTRIBUTING.md](/.github/CONTRI
 ## License
 
 [MIT License](/LICENSE)
+
+The GUI embeds the [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) fonts, both under the SIL Open Font License 1.1 (see [`assets/fonts`](/assets/fonts)), and [Phosphor](https://phosphoricons.com) icons via `egui-phosphor` (MIT).
