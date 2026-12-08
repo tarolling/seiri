@@ -5,3 +5,10 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    # egui, eframe and the egui companion crates must move in lockstep
+    groups:
+      egui:
+        patterns:
+          - "egui"
+          - "eframe"
+          - "egui*"
