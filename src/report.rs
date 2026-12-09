@@ -172,7 +172,7 @@ fn relative_path(path: &Path, base: &Path) -> String {
 }
 
 /// Rounds to six decimal places, so reports compare equal across platforms.
-fn round_metric(value: f64) -> f64 {
+pub(crate) fn round_metric(value: f64) -> f64 {
     let rounded = (value * 1e6).round() / 1e6;
     // Normalize -0.0, which would otherwise serialize as "-0.0".
     if rounded == 0.0 { 0.0 } else { rounded }
