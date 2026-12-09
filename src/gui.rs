@@ -36,6 +36,9 @@ fn edge_tip_at_node_boundary(from: Pos2, to: Pos2, radius: f32) -> Pos2 {
     to - delta.normalized() * radius
 }
 
+/// Documentation site opened from the activity bar.
+pub const DOCS_URL: &str = "https://tarolling.github.io/seiri/";
+
 /// World-space point layouts are centered on.
 const WORLD_CENTER: f32 = 500.0;
 /// Minimum world-space extent of a layout; smaller layouts are scaled up to it.
@@ -812,6 +815,12 @@ impl SeiriGraph {
                 self.toggle_side_view(view);
             }
         }
+
+        ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+            if widgets::activity_button(ui, icons::BOOK_OPEN, false, "Documentation").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(DOCS_URL));
+            }
+        });
     }
 
     fn render_status_bar(&mut self, ui: &mut Ui) {
@@ -2050,6 +2059,29 @@ mod tests {
             harness.get_by_label("Analysis").click();
             harness.run();
             assert!(!harness.state().sidebar_visible);
+        }
+
+        #[test]
+        fn activity_bar_opens_documentation() {
+            let mut harness = harness(sample_app(), Theme::Dark);
+
+            harness.get_by_label("Documentation").click();
+            // `step` keeps the output of the click's frame, which `run` would overwrite.
+            harness.step();
+
+            let opened: Vec<&str> = harness
+                .output()
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    egui::OutputCommand::OpenUrl(open_url) => Some(open_url.url.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(opened, [DOCS_URL]);
+            assert_eq!(harness.state().side_view, SideView::Explorer);
+            assert!(harness.state().sidebar_visible);
         }
 
         #[test]

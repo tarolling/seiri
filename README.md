@@ -13,6 +13,9 @@
   <a href="https://github.com/tarolling/seiri/actions/workflows/ci.yml">
     <img alt="Continuous Integration - Build and Tests" src="https://github.com/tarolling/seiri/actions/workflows/ci.yml/badge.svg" referrerpolicy="noreferrer">
   </a>
+  <a href="https://tarolling.github.io/seiri/">
+    <img alt="Documentation" src="https://img.shields.io/badge/docs-tarolling.github.io%2Fseiri-blue" referrerpolicy="noreferrer">
+  </a>
   <a href="https://discord.gg/UrS8hc5HTz">
     <img alt="Discord" src="https://img.shields.io/discord/1405023319962550333" referrerpolicy="noreferrer">
   </a>
@@ -24,12 +27,14 @@
 <br>
 
 <div align="center">
-  <img alt="force-directed on polars" src="./docs/polars.png" style="width: 85%;">
+  <img alt="force-directed on polars" src="./docs/src/images/polars.png" style="width: 85%;">
 </div>
 
 ## Overview
 
 seiri breaks down project structures into a common format that can be used by developers and AI alike to better understand the design of large codebases.
+
+Read the full documentation at **[tarolling.github.io/seiri](https://tarolling.github.io/seiri/)**.
 
 ### Features
 
@@ -55,7 +60,7 @@ If you want to build from source, clone the repository and make sure to install 
 
 ```sh
 cargo build --release
-./target/release/seiri <options>
+./target/release/seiri-cli <options>
 ```
 
 ## Usage
@@ -63,7 +68,7 @@ cargo build --release
 Provide a path to the project you want to analyze, and optionally specify to produce a visualization and/or an image file containing all extracted information.
 
 ```sh
-seiri <path> [gui|<export_path>] [-v|--verbose]
+seiri <path> [gui|<export_path>] [-v|--verbose] [-f|--force] [--no-gitignore]
 ```
 
 * `<path>` - File or directory to analyze
@@ -71,11 +76,12 @@ seiri <path> [gui|<export_path>] [-v|--verbose]
 * `<export_path>` - Export graph to specified path; currently supports `SVG`, `PNG`, and `JPEG` file exports
 * `-v`/`--verbose` - Show detailed logging about file detection and parsing
 * `--no-gitignore` - Do not respect `.gitignore` file if present
+* `-f`/`--force` - Overwrite an existing export file without prompting
 * `--update` - Update the binary to the latest GitHub release
 
 ### Interactive GUI
 
-The GUI is laid out like a code editor. The activity bar on the left switches the side bar between the **Explorer** (a filterable file tree; click a file to select and center it) and **Analysis** (cycles, chokepoints, and modularity). Selecting a node opens its details on the right. The status bar shows project totals, the current layout, and zoom. Click the sun/moon icon to switch between dark and light themes; the GUI follows your OS setting by default.
+The GUI is laid out like a code editor. The activity bar on the left switches the side bar between the **Explorer** (a filterable file tree; click a file to select and center it) and **Analysis** (cycles, chokepoints, and modularity). Selecting a node opens its details on the right. The status bar shows project totals, the current layout, and zoom. Click the sun/moon icon to switch between dark and light themes; the GUI follows your OS setting by default. The book icon at the bottom of the activity bar opens the documentation.
 
 | Shortcut | Action |
 | --- | --- |
