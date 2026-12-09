@@ -128,9 +128,9 @@ jobs:
           --out xml --output-dir coverage \
           --fail-under "${COVERAGE_THRESHOLD}"
 
-    # Secrets aren't available to PRs from forks, so only upload for same-repo branches
+    # Secrets aren't available to PRs from forks or to Dependabot, so skip the upload for those
     - name: Upload coverage to Codacy
-      if: github.event.pull_request.head.repo.full_name == github.repository
+      if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
       uses: codacy/codacy-coverage-reporter-action@89d6c85cfafaec52c72b6c5e8b2878d33104c699 # v1.3.0
       with:
         project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
