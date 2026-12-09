@@ -1,4 +1,4 @@
-use clap::{Parser, crate_name, crate_version};
+use clap::{Parser, crate_version};
 use indicatif::{ProgressBar, ProgressStyle};
 use seiri_cli::core::defs::Language;
 use seiri_cli::core::resolvers::GraphBuilder;
@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 const PROGRESS_BAR_MIN_FILES: usize = 10;
 
 #[derive(Parser)]
+#[command(name = "seiri")]
 struct Cli {
     /// Path to the project directory or file to parse
     project_path: Option<PathBuf>,
@@ -178,7 +179,7 @@ fn run(args: Cli) -> Result<(), String> {
     } = args;
 
     if version {
-        println!("{} | version {}", crate_name!(), crate_version!());
+        println!("{}", version_string());
         return Ok(());
     }
 
@@ -296,6 +297,11 @@ fn run(args: Cli) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// The text printed by `--version`.
+fn version_string() -> String {
+    format!("seiri | version {}", crate_version!())
 }
 
 /// Checks whether `path` already exists and, if so, either rejects the export outright
@@ -488,6 +494,20 @@ mod tests {
             parsed.nodes().get(&rust_file).map(|node| node.loc()),
             Some(rust_contents.matches('\n').count() as u32 + 1)
         );
+    }
+
+    #[test]
+    fn version_string_names_the_seiri_binary() {
+        assert_eq!(
+            version_string(),
+            format!("seiri | version {}", crate_version!())
+        );
+    }
+
+    #[test]
+    fn help_uses_the_seiri_binary_name() {
+        use clap::CommandFactory;
+        assert_eq!(Cli::command().get_name(), "seiri");
     }
 
     #[test]

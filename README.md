@@ -76,7 +76,7 @@ If you want to build from source, clone the repository and make sure to install 
 
 ```sh
 cargo build --release
-./target/release/seiri-cli <options>
+./target/release/seiri <options>
 ```
 
 ## Usage

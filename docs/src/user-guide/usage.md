@@ -4,8 +4,6 @@
 seiri [OPTIONS] [PROJECT_PATH] [gui | *.png | *.svg | *.jpg | *.jpeg]
 ```
 
-The examples on this page call the binary `seiri`, as shipped in the release archives. If you installed with `cargo install`, it is named `seiri-cli`.
-
 ## Arguments
 
 | Argument | Description |

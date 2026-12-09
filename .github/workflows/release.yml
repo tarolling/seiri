@@ -65,7 +65,7 @@ jobs:
           ARCHIVE_FILE=$ARCHIVE_NAME.tar.gz
 
           mkdir -p $ARCHIVE_NAME
-          cp target/$TARGET/release/seiri-cli $ARCHIVE_NAME/seiri
+          cp target/$TARGET/release/seiri $ARCHIVE_NAME/seiri
           tar czvf $ARCHIVE_FILE $ARCHIVE_NAME
           shasum -a 256 $ARCHIVE_FILE > $ARCHIVE_FILE.sha256
 
@@ -104,7 +104,7 @@ jobs:
           ARCHIVE_FILE=$ARCHIVE_NAME.tar.gz
 
           mkdir -p $ARCHIVE_NAME
-          cp target/$TARGET/release/seiri-cli $ARCHIVE_NAME/seiri
+          cp target/$TARGET/release/seiri $ARCHIVE_NAME/seiri
           tar czvf $ARCHIVE_FILE $ARCHIVE_NAME
           shasum -a 256 $ARCHIVE_FILE > $ARCHIVE_FILE.sha256
 
@@ -149,7 +149,7 @@ jobs:
         shell: bash
         run: |
           ARCHIVE_FILE=seiri-${PLATFORM_TARGET}.zip
-          cp ./target/${PLATFORM_TARGET}/release/seiri-cli.exe ./seiri.exe
+          cp ./target/${PLATFORM_TARGET}/release/seiri.exe ./seiri.exe
           7z a $ARCHIVE_FILE ./seiri.exe
           sha256sum $ARCHIVE_FILE > $ARCHIVE_FILE.sha256
         env:
@@ -218,7 +218,7 @@ jobs:
           ARCHIVE_FILE=$ARCHIVE_NAME.tar.gz
 
           mkdir -p $ARCHIVE_NAME
-          cp target/$TARGET/release/seiri-cli $ARCHIVE_NAME/seiri
+          cp target/$TARGET/release/seiri $ARCHIVE_NAME/seiri
           tar czvf $ARCHIVE_FILE $ARCHIVE_NAME
           shasum -a 256 $ARCHIVE_FILE > $ARCHIVE_FILE.sha256
         env:

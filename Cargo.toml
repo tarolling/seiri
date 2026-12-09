@@ -72,7 +72,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tarpaulin)"] }
 bench = false
 
 [[bin]]
-name = "seiri-cli"
+name = "seiri"
 path = "src/main.rs"
 bench = false
 

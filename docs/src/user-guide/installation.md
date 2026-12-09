@@ -59,7 +59,7 @@ Each archive contains a single `seiri` (or `seiri.exe`) binary and is accompanie
 cargo install seiri-cli
 ```
 
-The installed binary is named `seiri-cli`.
+The installed binary is named `seiri`. Earlier versions installed it as `seiri-cli`; if you upgrade from one of those, you can delete the old `seiri-cli` binary from `~/.cargo/bin`.
 
 ## From source
 
@@ -69,7 +69,7 @@ Install the [Rust toolchain](https://rustup.rs), then:
 git clone https://github.com/tarolling/seiri.git
 cd seiri
 cargo build --release
-./target/release/seiri-cli <path>
+./target/release/seiri <path>
 ```
 
 ### Linux build dependencies
