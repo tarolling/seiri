@@ -44,7 +44,23 @@ Read the full documentation at **[tarolling.github.io/seiri](https://tarolling.g
 
 ## Installation
 
-You can find our pre-built binaries under the Releases tab to download.
+### Install script
+
+On Linux or macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tarolling/seiri/main/install.sh | sh
+```
+
+On Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/tarolling/seiri/main/install.ps1 | iex
+```
+
+The script detects your platform, downloads the matching release, verifies its checksum, and installs `seiri`. See the [installation guide](https://tarolling.github.io/seiri/user-guide/installation.html) for options.
+
+You can also download pre-built binaries from the Releases tab.
 
 ### Using cargo
 

@@ -18,6 +18,8 @@ Pushing a `v*` tag triggers the release workflow. The tag must match the `Cargo.
 
 Releases are listed at <https://github.com/tarolling/seiri/releases>.
 
+The install scripts (`install.sh`, `install.ps1`) and `seiri --update` depend on the archive names (`seiri-<target>.tar.gz` or `.zip`), the archive layouts, and the `.sha256` files. If you add a target or change how archives are packaged, update the scripts and their tests in `tests/install` too.
+
 ## Dry runs
 
 The workflow can also be started manually from the Actions tab with a tag as input. Use `dry-run` as the tag to build everything as a draft release and run `cargo publish --dry-run` without publishing.
