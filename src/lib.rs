@@ -6,6 +6,7 @@
 
 pub mod analysis;
 pub mod core;
+pub mod diff;
 pub mod discovery;
 pub mod export;
 pub mod gui;
