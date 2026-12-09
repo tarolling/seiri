@@ -106,12 +106,12 @@ else
 fi
 
 # Post-install check
-printf '#!/bin/sh\necho "seiri-cli | version 0.4.3"\n' > "$tmp/working"
+printf '#!/bin/sh\necho "seiri | version 0.4.3"\n' > "$tmp/working"
 printf '#!/bin/sh\necho "error while loading shared libraries" >&2\nexit 127\n' > "$tmp/broken"
 chmod +x "$tmp/working" "$tmp/broken"
 
 assert_eq "check_installed reports the version" \
-    "seiri-cli | version 0.4.3" "$(check_installed "$tmp/working" 2>/dev/null)"
+    "seiri | version 0.4.3" "$(check_installed "$tmp/working" 2>/dev/null)"
 
 if check_installed "$tmp/broken" >/dev/null 2>&1; then
     fail "check_installed should fail when the binary cannot run"
