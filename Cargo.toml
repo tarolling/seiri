@@ -12,7 +12,7 @@ version = "0.4.3"
 [dependencies]
 clap = { version = "4.6.6", features = ["derive", "cargo"] }
 dunce = "1.0.5"
-eframe = { version = "0.36.2", default-features = false, features = [
+eframe = { version = "0.38.0", default-features = false, features = [
     "accesskit",
     "default_fonts",
     "links",
@@ -21,7 +21,7 @@ eframe = { version = "0.36.2", default-features = false, features = [
     "wgpu_no_default_features",
     "x11",
 ] }
-egui = "0.36.2"
+egui = "0.38.0"
 wgpu = { version = "30", default-features = false, features = [
     "std",
     "parking_lot",
