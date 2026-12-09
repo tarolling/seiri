@@ -11,4 +11,5 @@ pub mod export;
 pub mod gui;
 pub mod layout;
 pub mod parsers;
+pub mod report;
 pub mod update;

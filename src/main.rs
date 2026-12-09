@@ -19,6 +19,7 @@ Examples:
   seiri                                 Open the GUI on the current directory
   seiri --path ~/src/my-project         Open the GUI on another project
   seiri export graph.svg --path .       Export the graph to an image
+  seiri export graph.json --path .      Export the graph and its metrics as JSON
   seiri update                          Update to the latest release";
 
 #[derive(Parser)]
@@ -50,7 +51,7 @@ struct GlobalArgs {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Export the graph to an image file
+    /// Export the graph to an image or a JSON report
     Export(ExportArgs),
     /// Update the binary to the latest GitHub release
     Update,
@@ -59,7 +60,7 @@ enum Command {
 #[derive(Args)]
 struct ExportArgs {
     /// File to write; its extension picks the format
-    #[arg(value_name = "*.png | *.svg | *.jpg | *.jpeg")]
+    #[arg(value_name = "*.png | *.svg | *.jpg | *.jpeg | *.json")]
     output: String,
     /// Overwrite the output file without prompting if it already exists
     #[arg(short, long)]
@@ -311,6 +312,7 @@ fn export_project(
     export::export_graph(
         format,
         &project.graph_nodes,
+        &project.root,
         output,
         project.detected_languages.clone(),
     )
@@ -386,6 +388,7 @@ mod tests {
     use seiri_cli::core::defs::FileNode;
     use seiri_cli::layout::{self, Layout};
     use seiri_cli::parsers::cpp::parse_cpp_file;
+    use seiri_cli::report::GraphReport;
     use std::fs;
     use std::fs::File;
     use std::io::Cursor;
@@ -593,6 +596,11 @@ mod tests {
         let jpeg = temp_dir.path().join("graph.jpeg");
         export_project(&project, Path::new(&jpeg), false, false).unwrap();
         assert_eq!(&fs::read(&jpeg).unwrap()[0..2], &[0xFF, 0xD8]);
+        let json = temp_dir.path().join("graph.json");
+        export_project(&project, &json, false, false).unwrap();
+        let report = GraphReport::from_json(&fs::read_to_string(&json).unwrap()).unwrap();
+        let paths: Vec<&str> = report.nodes.iter().map(|node| node.path.as_str()).collect();
+        assert_eq!(paths, ["a.py", "b.py"]);
     }
 
     #[test]

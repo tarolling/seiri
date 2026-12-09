@@ -1,4 +1,5 @@
 use crate::core::defs::{GraphNode, Language};
+use crate::report::GraphReport;
 use font_kit::family_name::FamilyName;
 use font_kit::source::SystemSource;
 use fontdue::{Font, FontSettings};
@@ -26,6 +27,8 @@ pub enum ExportFormat {
     Svg,
     Png,
     Jpeg,
+    /// A [`GraphReport`] of the graph and its analysis.
+    Json,
 }
 
 impl ExportFormat {
@@ -39,8 +42,9 @@ impl ExportFormat {
             Some("svg") => Ok(Self::Svg),
             Some("png") => Ok(Self::Png),
             Some("jpg" | "jpeg") => Ok(Self::Jpeg),
+            Some("json") => Ok(Self::Json),
             _ => Err(format!(
-                "Unsupported output format: {} (expected .svg, .png, .jpg or .jpeg)",
+                "Unsupported output format: {} (expected .svg, .png, .jpg, .jpeg or .json)",
                 path.display()
             )),
         }
@@ -53,14 +57,18 @@ impl fmt::Display for ExportFormat {
             Self::Svg => "SVG",
             Self::Png => "PNG",
             Self::Jpeg => "JPEG",
+            Self::Json => "JSON",
         })
     }
 }
 
 /// Exports the graph to `output_path` in the given format.
+///
+/// JSON paths are written relative to `project_root`.
 pub fn export_graph(
     format: ExportFormat,
     graph_nodes: &[GraphNode],
+    project_root: &Path,
     output_path: &Path,
     detected_languages: HashSet<Language>,
 ) -> Result<(), String> {
@@ -68,7 +76,18 @@ pub fn export_graph(
         ExportFormat::Svg => export_graph_as_svg(graph_nodes, output_path, detected_languages),
         ExportFormat::Png => export_graph_as_png(graph_nodes, output_path, detected_languages),
         ExportFormat::Jpeg => export_graph_as_jpeg(graph_nodes, output_path, detected_languages),
+        ExportFormat::Json => export_graph_as_json(graph_nodes, project_root, output_path),
     }
+}
+
+/// Writes a [`GraphReport`] of the graph to `output_path`, even when the graph is empty.
+pub fn export_graph_as_json(
+    graph_nodes: &[GraphNode],
+    project_root: &Path,
+    output_path: &Path,
+) -> Result<(), String> {
+    let json = GraphReport::build(graph_nodes, project_root).to_json();
+    std::fs::write(output_path, json).map_err(|e| e.to_string())
 }
 
 pub fn export_graph_as_svg(
@@ -577,6 +596,8 @@ mod tests {
             ("graph.jpeg", ExportFormat::Jpeg),
             ("GRAPH.SVG", ExportFormat::Svg),
             ("graph.Jpeg", ExportFormat::Jpeg),
+            ("graph.json", ExportFormat::Json),
+            ("Graph.JSON", ExportFormat::Json),
         ];
         for (name, expected) in cases {
             assert_eq!(
@@ -593,6 +614,51 @@ mod tests {
             let error = ExportFormat::from_path(Path::new(name)).unwrap_err();
             assert!(error.contains("Unsupported output format"), "{error}");
         }
+    }
+
+    #[test]
+    fn json_export_writes_the_graph_report() {
+        use crate::core::defs::FileNode;
+
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path().join("project");
+        let file_node = FileNode::new(
+            root.join("a.py"),
+            4,
+            Language::Python,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        let nodes = [GraphNode::new(file_node, Vec::new())];
+        let output = temp_dir.path().join("graph.json");
+
+        export_graph(ExportFormat::Json, &nodes, &root, &output, HashSet::new()).unwrap();
+
+        let written = std::fs::read_to_string(&output).unwrap();
+        assert_eq!(written, GraphReport::build(&nodes, &root).to_json());
+    }
+
+    #[test]
+    fn json_export_of_an_empty_graph_still_writes_a_report() {
+        let temp_dir = TempDir::new().unwrap();
+        let output = temp_dir.path().join("empty.json");
+
+        export_graph(
+            ExportFormat::Json,
+            &[],
+            temp_dir.path(),
+            &output,
+            HashSet::new(),
+        )
+        .unwrap();
+
+        assert!(
+            std::fs::read_to_string(&output)
+                .unwrap()
+                .contains("\"nodes\": []")
+        );
     }
 
     #[test]
