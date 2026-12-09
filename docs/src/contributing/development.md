@@ -13,7 +13,8 @@ Contributions are welcome. Before starting on a larger change, open an issue to 
 # Build and run
 cargo build
 cargo run -- [--path <path>] [-v|--verbose] [--no-gitignore]   # GUI
-cargo run -- export <file> [--path <path>] [-f|--force]          # image export
+cargo run -- export <file> [--path <path>] [-f|--force]          # image or .json export
+cargo run -- check --baseline <file.json> [--path <path>] [--fail-on-new-cycles]
 
 # Format and lint (CI fails on any warning)
 cargo fmt --all -- --check
