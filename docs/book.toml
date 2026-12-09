@@ -1,0 +1,15 @@
+[book]
+title = "seiri"
+description = "A platform-agnostic project visualization tool."
+authors = ["tarolling"]
+language = "en"
+src = "src"
+
+[output.html]
+site-url = "/seiri/"
+git-repository-url = "https://github.com/tarolling/seiri"
+edit-url-template = "https://github.com/tarolling/seiri/edit/main/docs/{path}"
+additional-js = ["mermaid.min.js", "mermaid-init.js"]
+
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
