@@ -51,6 +51,10 @@ cargo bench -- --rust ~/src/serde --python ~/src/django \
 cargo install cargo-tarpaulin
 cargo tarpaulin --verbose --all-features --workspace --timeout 120 \
                --exclude-files src/main.rs --exclude-files 'benches/*' --fail-under 70
+
+# Docs site (mdBook, sources in docs/src, deployed to GitHub Pages by .github/workflows/docs.yml)
+cargo install mdbook mdbook-mermaid
+mdbook serve docs --open
 ```
 
 On Linux, building the GUI (`eframe`/`egui`) requires X11/GL dev packages: `pkg-config libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libgl1-mesa-dev libfontconfig-dev`.
@@ -59,7 +63,7 @@ There is no separate Docker-only workflow required, but `.github/DEVELOPMENT.md`
 
 ## Architecture
 
-The pipeline, end to end (see `docs/interfaces.md` for the canonical diagram):
+The pipeline, end to end (see `docs/src/contributing/architecture.md` for the canonical diagram):
 
 ```
 File --> Parser --> Resolver --> Graph Nodes + Edges --> GUI / PNG / SVG
@@ -75,7 +79,7 @@ Everything except the CLI entry point lives in the `seiri-cli` library (`src/lib
 
 4. **Analysis** (`src/analysis.rs`): `GraphAnalysis` computes graph-theoretic metrics on a `petgraph::Graph<(), ()>` built from the resolved nodes/edges — strongly connected components and Brandes' betweenness centrality. This feeds node sizing (larger nodes sit on more shortest paths) in both the GUI and exports. `src/analysis/community.rs` adds Louvain community detection and Newman–Girvan modularity over the undirected view of the graph (import A->B couples A and B; reciprocal/parallel imports sum, self-imports are ignored). Louvain visits nodes in index order, so its partitions are deterministic. The GUI reports modularity for both the Louvain partition and the "one community per parent directory" partition (`partition_by_parent_dir`, where a Rust-style `foo.rs` joins its sibling `foo/` directory), comparing the declared folder layout against the real coupling.
 
-5. **Layout** (`src/layout.rs` + `src/layout/{circular,sugiyama}.rs`): the `Layout` trait maps a `petgraph` graph to 2D node positions. Two implementations exist — `CircularLayout` (default) and `SugiyamaLayout` (layered/hierarchical) — selected via `LayoutType`.
+5. **Layout** (`src/layout.rs` + `src/layout/{force_directed,circular,sugiyama}.rs`): the `Layout` trait maps a `petgraph` graph to 2D node positions. Three implementations exist: `ForceDirectedLayout` (default), `CircularLayout`, and `SugiyamaLayout` (layered/hierarchical), selected via `LayoutType`.
 
 6. **Output**: either
    - `src/gui.rs` — an interactive `eframe`/`egui` app (`SeiriGraph`) laid out as a VS Code–style workbench: activity bar, side bar (Explorer / Analysis), editor tab bar, graph canvas, details panel, and status bar. Supporting modules in `src/gui/`: `camera.rs` (pan/zoom), `hit_test.rs`/`culling.rs` (canvas geometry), `explorer.rs` (the pure `FileTree` model behind the Explorer, with compact folders and filtering), `theme.rs` (Dark/Light Modern `Palette`s, the egui `Style` built from them, and font setup: Inter, JetBrains Mono, and Phosphor icons from `assets/fonts` and `egui-phosphor`), and `widgets.rs` (painter-drawn workbench widgets). Draw icon glyphs with `theme::icon_font`, never a text font: Inter defines glyphs at some of Phosphor's private-use codepoints. `SeiriGraph::show(ui)` renders the whole workbench, so `egui_kittest` UI tests drive it headlessly, or
@@ -92,7 +96,7 @@ Everything except the CLI entry point lives in the `seiri-cli` library (`src/lib
 
 ### Adding a new supported language
 
-Touch all of: `Language` enum + `extensions()`/`from_file`/`color()` in `core/defs.rs`, a new `parsers/<lang>.rs` (tree-sitter grammar + `FileNode` extraction), a new `core/resolvers/<lang>.rs` (`LanguageResolver` impl), registration in `GraphBuilder::new()`, and the match arm in `main.rs`'s parse loop.
+Touch all of: `Language` enum + `extensions()`/`from_file`/`color()` in `core/defs.rs`, a new `parsers/<lang>.rs` (tree-sitter grammar + `FileNode` extraction), a new `core/resolvers/<lang>.rs` (`LanguageResolver` impl), registration in `GraphBuilder::new()`, a row in `benches/parsing.rs`, and the docs (`docs/src/user-guide/languages.md`, README). Full checklist: `docs/src/contributing/adding-a-language.md`.
 
 ## CI expectations
 

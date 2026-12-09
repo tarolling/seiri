@@ -1,8 +1,10 @@
 [package]
 authors = ["tarolling"]
 description = "A tool to visualize and explore the structure of your codebase."
+documentation = "https://docs.rs/seiri-cli"
 edition = "2024"
-homepage = "https://github.com/tarolling/seiri/"
+exclude = ["docs/"]
+homepage = "https://tarolling.github.io/seiri/"
 license = "MIT"
 name = "seiri-cli"
 readme = "README.md"
