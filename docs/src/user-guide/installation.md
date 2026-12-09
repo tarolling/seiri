@@ -69,7 +69,7 @@ Install the [Rust toolchain](https://rustup.rs), then:
 git clone https://github.com/tarolling/seiri.git
 cd seiri
 cargo build --release
-./target/release/seiri <path>
+./target/release/seiri --path <path>
 ```
 
 ### Linux build dependencies
@@ -86,7 +86,7 @@ sudo apt-get install pkg-config libx11-dev libxcursor-dev libxrandr-dev \
 seiri checks for a newer release after each run and tells you when one is available. To update a prebuilt binary in place:
 
 ```sh
-seiri --update
+seiri update
 ```
 
 If you installed with cargo, run `cargo install seiri-cli` again instead.

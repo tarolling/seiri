@@ -76,24 +76,25 @@ If you want to build from source, clone the repository and make sure to install 
 
 ```sh
 cargo build --release
-./target/release/seiri <options>
+./target/release/seiri --path <path>
 ```
 
 ## Usage
 
-Provide a path to the project you want to analyze, and optionally specify to produce a visualization and/or an image file containing all extracted information.
+Run `seiri` in a project to open it in the GUI, or point it at another project with `--path`. Use `seiri export` to write an image instead.
 
 ```sh
-seiri <path> [gui|<export_path>] [-v|--verbose] [-f|--force] [--no-gitignore]
+seiri [--path <path>] [-v|--verbose] [--no-gitignore]
+seiri export <file> [--path <path>] [-f|--force]
+seiri update
 ```
 
-* `<path>` - File or directory to analyze
-* `gui` - Launch visualization
-* `<export_path>` - Export graph to specified path; currently supports `SVG`, `PNG`, and `JPEG` file exports
+* `--path <path>` - File or directory to analyze (default: the current directory)
+* `export <file>` - Export the graph to an image instead of opening the GUI; the extension picks `SVG`, `PNG`, or `JPEG`
+* `update` - Update the binary to the latest GitHub release
 * `-v`/`--verbose` - Show detailed logging about file detection and parsing
 * `--no-gitignore` - Do not respect `.gitignore` file if present
 * `-f`/`--force` - Overwrite an existing export file without prompting
-* `--update` - Update the binary to the latest GitHub release
 
 ### Interactive GUI
 

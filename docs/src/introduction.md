@@ -21,7 +21,7 @@ Rust, Python, TypeScript, and C++. See [Supported Languages](user-guide/language
 
 ```sh
 cargo install seiri-cli
-seiri path/to/project
+seiri --path path/to/project
 ```
 
 This opens the interactive GUI. See [Installation](user-guide/installation.md) for prebuilt binaries and [Command-Line Usage](user-guide/usage.md) for every option.

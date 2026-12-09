@@ -1,11 +1,11 @@
 # Image Exports
 
-Pass an output file name instead of `gui` to render the graph to an image without opening a window:
+Use the `export` command to render the graph to an image without opening a window:
 
 ```sh
-seiri path/to/project graph.svg
-seiri path/to/project graph.png
-seiri path/to/project graph.jpg
+seiri export graph.svg --path path/to/project
+seiri export graph.png --path path/to/project
+seiri export graph.jpg --path path/to/project
 ```
 
 The format is chosen by the extension:

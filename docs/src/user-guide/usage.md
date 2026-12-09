@@ -1,28 +1,43 @@
 # Command-Line Usage
 
 ```text
-seiri [OPTIONS] [PROJECT_PATH] [gui | *.png | *.svg | *.jpg | *.jpeg]
+seiri [OPTIONS]                      Open the GUI
+seiri export <FILE> [OPTIONS]        Export the graph to an image
+seiri update [OPTIONS]               Update to the latest release
 ```
 
-## Arguments
+With no subcommand, seiri opens the [interactive GUI](gui.md) on the current directory, or on the path given with `--path`.
 
-| Argument | Description |
+## Commands
+
+| Command | Description |
 | --- | --- |
-| `PROJECT_PATH` | File or directory to analyze. Defaults to the current directory. |
-| output | `gui` opens the [interactive GUI](gui.md). A file name ending in `.svg`, `.png`, `.jpg`, or `.jpeg` [exports an image](exports.md) instead. Defaults to `gui`. |
-
-The output file name cannot contain path separators: exports are written to the current directory.
+| *(none)* | Open the [interactive GUI](gui.md). |
+| `export <FILE>` | [Export the graph to an image](exports.md). The extension of `FILE` (`.svg`, `.png`, `.jpg`, or `.jpeg`) picks the format. `FILE` cannot contain path separators: exports are written to the current directory. |
+| `update` | Update the binary to the latest GitHub release. |
 
 ## Options
 
+These options work with every command, before or after the command name.
+
 | Option | Description |
 | --- | --- |
+| `--path <PATH>` | File or directory to analyze. Defaults to the current directory. |
 | `-v`, `--verbose` | Print every detected and parsed file, plus each file's functions, containers, imports, and resolved dependencies. |
 | `--no-gitignore` | Include files that `.gitignore` would normally exclude. |
+| `-h`, `--help` | Print help. `seiri <command> --help` prints the help for one command. |
+
+`export` also takes:
+
+| Option | Description |
+| --- | --- |
 | `-f`, `--force` | Overwrite an existing export file without asking. |
-| `--update` | Update the binary to the latest GitHub release. |
+
+And with no command:
+
+| Option | Description |
+| --- | --- |
 | `-V`, `--version` | Print the version. |
-| `-h`, `--help` | Print help. |
 
 ## Examples
 
@@ -31,11 +46,14 @@ The output file name cannot contain path separators: exports are written to the 
 seiri
 
 # Open the GUI for another project
-seiri ~/src/my-project
+seiri --path ~/src/my-project
 
 # Export to an image
-seiri ~/src/my-project graph.svg
-seiri ~/src/my-project graph.png --force
+seiri export graph.svg --path ~/src/my-project
+seiri export graph.png --path ~/src/my-project --force
+
+# Update
+seiri update
 ```
 
 ## Behavior notes
@@ -45,3 +63,13 @@ seiri ~/src/my-project graph.png --force
 - Large projects show a progress bar while parsing.
 - Files that cannot be read or parsed are left out of the graph, and seiri prints a warning listing them (the first five, or all of them with `--verbose`).
 - When an export file already exists, seiri asks before overwriting it unless `--force` is passed.
+
+## Upgrading from the positional syntax
+
+Earlier versions took the project path and the output as positional arguments. They now use `--path` and the `export` command:
+
+| Before | Now |
+| --- | --- |
+| `seiri <path>` or `seiri <path> gui` | `seiri --path <path>` |
+| `seiri <path> graph.svg` | `seiri export graph.svg --path <path>` |
+| `seiri --update` | `seiri update` |

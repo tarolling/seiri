@@ -1,6 +1,6 @@
 # Interactive GUI
 
-Running `seiri <path>` (or `seiri <path> gui`) opens the graph in a desktop window laid out like a code editor.
+Running `seiri` (or `seiri --path <path>` for another project) opens the graph in a desktop window laid out like a code editor.
 
 ## Workbench
 

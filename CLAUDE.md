@@ -28,7 +28,8 @@ cargo build
 cargo build --release
 
 # Run
-cargo run -- <path> [gui|<export_path>] [-v|--verbose] [--no-gitignore]
+cargo run -- [--path <path>] [-v|--verbose] [--no-gitignore]   # GUI
+cargo run -- export <file> [--path <path>] [-f|--force]          # image export
 
 # Lint / format (CI enforces both, with -D warnings on clippy)
 cargo fmt --all -- --check
@@ -90,7 +91,7 @@ Everything except the CLI entry point lives in the `seiri-cli` library (`src/lib
    - `src/gui.rs` — an interactive `eframe`/`egui` app (`SeiriGraph`) laid out as a VS Code–style workbench: activity bar, side bar (Explorer / Analysis), editor tab bar, graph canvas, details panel, and status bar. Supporting modules in `src/gui/`: `camera.rs` (pan/zoom), `hit_test.rs`/`culling.rs` (canvas geometry), `explorer.rs` (the pure `FileTree` model behind the Explorer, with compact folders and filtering), `theme.rs` (Dark/Light Modern `Palette`s, the egui `Style` built from them, and font setup: Inter, JetBrains Mono, and Phosphor icons from `assets/fonts` and `egui-phosphor`), and `widgets.rs` (painter-drawn workbench widgets). Draw icon glyphs with `theme::icon_font`, never a text font: Inter defines glyphs at some of Phosphor's private-use codepoints. `SeiriGraph::show(ui)` renders the whole workbench, so `egui_kittest` UI tests drive it headlessly, or
    - `src/export.rs` — renders the same graph data to a static SVG (via the `svg` crate) or PNG (via `tiny-skia`, with `fontdue`/`font-kit` for text rendering) without needing a windowing system.
 
-`main.rs`'s `run()` wires all of the above together based on CLI args (via `clap`): default with no output arg opens the GUI; `gui` explicitly opens it; a `.svg`/`.png` filename triggers the corresponding export instead.
+`main.rs`'s `run()` wires all of the above together based on CLI args (via `clap`): with no subcommand it opens the GUI on `--path` (default: the current directory); `export <file>` picks the format from the extension via `export::ExportFormat`; `update` self-updates. `--path`, `-v`, and `--no-gitignore` are global flags.
 
 ### Key data types (`src/core/defs.rs`)
 

@@ -12,7 +12,8 @@ Contributions are welcome. Before starting on a larger change, open an issue to 
 ```sh
 # Build and run
 cargo build
-cargo run -- <path> [gui|<export_path>] [-v|--verbose] [--no-gitignore]
+cargo run -- [--path <path>] [-v|--verbose] [--no-gitignore]   # GUI
+cargo run -- export <file> [--path <path>] [-f|--force]          # image export
 
 # Format and lint (CI fails on any warning)
 cargo fmt --all -- --check
