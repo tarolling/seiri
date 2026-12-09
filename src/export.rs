@@ -6,6 +6,7 @@ use image::ExtendedColorType;
 use image::codecs::jpeg::JpegEncoder;
 use std::collections::{HashMap, HashSet};
 use std::f32;
+use std::fmt;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -18,6 +19,57 @@ const CANVAS_HEIGHT: f32 = 900.0;
 const MIN_NODE_RADIUS: f32 = 20.0;
 const MAX_NODE_RADIUS: f32 = 40.0;
 const MARGIN: f32 = 50.0;
+
+/// A file format the graph can be exported to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Svg,
+    Png,
+    Jpeg,
+}
+
+impl ExportFormat {
+    /// Picks the format from the extension of `path`, ignoring case.
+    pub fn from_path(path: &Path) -> Result<Self, String> {
+        let extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase);
+        match extension.as_deref() {
+            Some("svg") => Ok(Self::Svg),
+            Some("png") => Ok(Self::Png),
+            Some("jpg" | "jpeg") => Ok(Self::Jpeg),
+            _ => Err(format!(
+                "Unsupported output format: {} (expected .svg, .png, .jpg or .jpeg)",
+                path.display()
+            )),
+        }
+    }
+}
+
+impl fmt::Display for ExportFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Svg => "SVG",
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+        })
+    }
+}
+
+/// Exports the graph to `output_path` in the given format.
+pub fn export_graph(
+    format: ExportFormat,
+    graph_nodes: &[GraphNode],
+    output_path: &Path,
+    detected_languages: HashSet<Language>,
+) -> Result<(), String> {
+    match format {
+        ExportFormat::Svg => export_graph_as_svg(graph_nodes, output_path, detected_languages),
+        ExportFormat::Png => export_graph_as_png(graph_nodes, output_path, detected_languages),
+        ExportFormat::Jpeg => export_graph_as_jpeg(graph_nodes, output_path, detected_languages),
+    }
+}
 
 pub fn export_graph_as_svg(
     graph_nodes: &[GraphNode],
@@ -515,6 +567,33 @@ fn load_font() -> Result<Font, String> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn export_format_is_picked_by_extension() {
+        let cases = [
+            ("graph.svg", ExportFormat::Svg),
+            ("graph.png", ExportFormat::Png),
+            ("graph.jpg", ExportFormat::Jpeg),
+            ("graph.jpeg", ExportFormat::Jpeg),
+            ("GRAPH.SVG", ExportFormat::Svg),
+            ("graph.Jpeg", ExportFormat::Jpeg),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(
+                ExportFormat::from_path(Path::new(name)),
+                Ok(expected),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn export_format_rejects_unknown_or_missing_extensions() {
+        for name in ["graph.txt", "graph", "svg", "graph.svg.bak"] {
+            let error = ExportFormat::from_path(Path::new(name)).unwrap_err();
+            assert!(error.contains("Unsupported output format"), "{error}");
+        }
+    }
 
     #[test]
     fn empty_graph_nodes_skip_file_creation() {

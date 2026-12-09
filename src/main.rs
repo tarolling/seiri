@@ -1,13 +1,12 @@
-use clap::{Parser, crate_version};
+use clap::{Args, Parser, Subcommand, crate_version};
 use indicatif::{ProgressBar, ProgressStyle};
-use seiri_cli::core::defs::Language;
+use seiri_cli::core::defs::{GraphNode, Language};
 use seiri_cli::core::resolvers::GraphBuilder;
 use seiri_cli::discovery::{detect_project_languages, walk_directory};
-use seiri_cli::export;
-use seiri_cli::gui::run_gui;
+use seiri_cli::export::{self, ExportFormat};
 use seiri_cli::parsers;
 use seiri_cli::update;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -15,35 +14,61 @@ use std::path::{Path, PathBuf};
 /// worth drawing.
 const PROGRESS_BAR_MIN_FILES: usize = 10;
 
+const EXAMPLES: &str = "\
+Examples:
+  seiri                                 Open the GUI on the current directory
+  seiri --path ~/src/my-project         Open the GUI on another project
+  seiri export graph.svg --path .       Export the graph to an image
+  seiri update                          Update to the latest release";
+
 #[derive(Parser)]
-#[command(name = "seiri")]
+#[command(name = "seiri", about, after_help = EXAMPLES)]
 struct Cli {
-    /// Path to the project directory or file to parse
-    project_path: Option<PathBuf>,
-    /// Name of desired output file
-    #[arg(value_name = "gui | *.png | *.svg | *.jpg | *.jpeg")]
-    output_filename: Option<String>,
-    /// Enable verbose output
-    #[arg(short, long)]
-    verbose: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+    #[command(flatten)]
+    global: GlobalArgs,
     /// Show version information
     #[arg(short = 'V', long = "version")]
     version: bool,
+}
+
+// Options shared by every subcommand. A plain comment, so clap does not use it as
+// the help text for `seiri` itself.
+#[derive(Args)]
+struct GlobalArgs {
+    /// Project directory or file to analyze [default: current directory]
+    #[arg(long, global = true, value_name = "PATH")]
+    path: Option<PathBuf>,
+    /// Enable verbose output
+    #[arg(short, long, global = true)]
+    verbose: bool,
     /// Ignore .gitignore files
-    #[arg(long)]
+    #[arg(long, global = true)]
     no_gitignore: bool,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Export the graph to an image file
+    Export(ExportArgs),
+    /// Update the binary to the latest GitHub release
+    Update,
+}
+
+#[derive(Args)]
+struct ExportArgs {
+    /// File to write; its extension picks the format
+    #[arg(value_name = "*.png | *.svg | *.jpg | *.jpeg")]
+    output: String,
     /// Overwrite the output file without prompting if it already exists
     #[arg(short, long)]
     force: bool,
-    /// Update the binary to the latest GitHub release
-    #[arg(long)]
-    update: bool,
 }
 
 impl Cli {
     fn validate(&self) -> Result<(), String> {
-        // Validate project path exists if provided
-        if let Some(ref project_path) = self.project_path
+        if let Some(project_path) = &self.global.path
             && !project_path.exists()
         {
             return Err(format!(
@@ -52,30 +77,59 @@ impl Cli {
             ));
         }
 
-        // Validate output filename if provided
-        if let Some(name) = &self.output_filename {
+        if let Some(Command::Export(export)) = &self.command {
+            let name = &export.output;
             if name.trim().is_empty() {
                 return Err("Output filename cannot be empty".into());
             }
             if name.contains(std::path::MAIN_SEPARATOR) {
                 return Err("Output filename cannot contain path separators".into());
             }
+            ExportFormat::from_path(Path::new(name))?;
         }
 
         Ok(())
     }
 }
 
+/// A project's resolved dependency graph, ready to display or export.
+struct ProjectGraph {
+    root: PathBuf,
+    graph_nodes: Vec<GraphNode>,
+    detected_languages: HashSet<Language>,
+}
+
+const OLD_SYNTAX_HINT: &str = "\
+hint: the project path is now a flag and exports are a subcommand:
+  seiri --path <PATH>                   instead of  seiri <PATH>
+  seiri export <FILE> --path <PATH>     instead of  seiri <PATH> <FILE>";
+
+/// Returns a migration hint when `error` looks like the old positional syntax.
+fn old_syntax_hint(error: &clap::Error) -> Option<&'static str> {
+    (error.kind() == clap::error::ErrorKind::InvalidSubcommand).then_some(OLD_SYNTAX_HINT)
+}
+
+/// Parses the command line, exiting with clap's usage error when it is invalid.
+fn parse_args() -> Cli {
+    Cli::try_parse().unwrap_or_else(|error| {
+        let _ = error.print();
+        if let Some(hint) = old_syntax_hint(&error) {
+            eprintln!("\n{hint}");
+        }
+        std::process::exit(error.exit_code())
+    })
+}
+
 fn main() {
-    let args = Cli::parse();
+    let args = parse_args();
 
     if let Err(msg) = args.validate() {
         eprintln!("Error: {msg}");
         std::process::exit(1);
     }
 
-    let verbose = args.verbose;
-    let already_updating = args.update;
+    let verbose = args.global.verbose;
+    let already_updating = matches!(args.command, Some(Command::Update));
 
     match run(args) {
         Ok(_) => {
@@ -169,13 +223,9 @@ fn unparsed_files_warning(failed: &[PathBuf], verbose: bool) -> Option<String> {
 
 fn run(args: Cli) -> Result<(), String> {
     let Cli {
-        project_path: provided_path,
-        output_filename: output,
-        verbose,
+        command,
+        global,
         version,
-        no_gitignore,
-        force,
-        update,
     } = args;
 
     if version {
@@ -183,119 +233,103 @@ fn run(args: Cli) -> Result<(), String> {
         return Ok(());
     }
 
-    if update {
-        return update::run_self_update(verbose);
+    match command {
+        Some(Command::Update) => update::run_self_update(global.verbose),
+        Some(Command::Export(ExportArgs { output, force })) => {
+            let project = build_project_graph(&global)?;
+            export_project(&project, Path::new(&output), force, global.verbose)
+        }
+        None => launch_gui(build_project_graph(&global)?),
     }
+}
 
-    let project_path = resolve_project_path(provided_path.as_deref())?;
+/// Discovers, parses, and resolves the project selected by `global`.
+fn build_project_graph(global: &GlobalArgs) -> Result<ProjectGraph, String> {
+    let verbose = global.verbose;
+    let root = resolve_project_path(global.path.as_deref())?;
 
     if verbose {
-        println!("Processing path: {}", project_path.display());
+        println!("Processing path: {}", root.display());
     }
 
-    // Detect languages in file/project
     let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-    let files_to_process = walk_directory(&project_path, no_gitignore);
+    let files_to_process = walk_directory(&root, global.no_gitignore);
     let detected_languages = detect_project_languages(&files_to_process, &mut language_files)
         .ok_or_else(|| "No supported language files found in the project".to_string())?;
 
-    // Parse files and collect Nodes, indexed by file path
     let node_map = parse_project_files(&language_files, verbose).into_nodes();
 
-    // Build GraphNodes with multi-language support
     let mut graph_builder = GraphBuilder::new();
-    let graph_nodes = graph_builder.build_graph_edges(&node_map, &project_path);
+    let graph_nodes = graph_builder.build_graph_edges(&node_map, &root);
 
     if verbose {
-        println!("\nResolved {} nodes with connections:", graph_nodes.len());
-        for gnode in &graph_nodes {
-            println!(
-                "  {} ({:?}):",
-                gnode.data().file().file_name().unwrap().to_string_lossy(),
-                gnode.data().language(),
-            );
-            println!("    Functions: {}", gnode.data().functions().len());
-            println!("    Containers: {}", gnode.data().containers().len());
-            println!("    Imports: {}", gnode.data().imports().len());
-            println!("    Dependencies: {}", gnode.edges().len());
-
-            if !gnode.edges().is_empty() {
-                println!("    Depends on:");
-                for edge in gnode.edges() {
-                    println!("      -> {}", edge.file_name().unwrap().to_string_lossy());
-                }
-            }
-            println!();
-        }
+        print_resolved_nodes(&graph_nodes);
     }
 
-    // launch the visualization or export if specified
-    if let Some(filename) = output {
-        match filename.as_str() {
-            "gui" => {
-                run_gui(graph_nodes, &project_path)
-                    .map_err(|e| format!("Failed to launch GUI: {e}"))?;
-                return Ok(());
-            }
-            filename if filename.ends_with(".svg") => {
-                confirm_overwrite(Path::new(filename), force, &mut io::stdin().lock())?;
-                if verbose {
-                    println!("Exporting graph to SVG: {filename}");
-                }
-                export::export_graph_as_svg(
-                    &graph_nodes,
-                    &PathBuf::from(filename),
-                    detected_languages,
-                )
-                .map_err(|e| format!("Failed to export SVG: {e}"))?;
-                if verbose {
-                    println!("Successfully exported to {filename}");
-                }
-            }
-            filename if filename.ends_with(".png") => {
-                confirm_overwrite(Path::new(filename), force, &mut io::stdin().lock())?;
-                if verbose {
-                    println!("Exporting graph to PNG: {filename}");
-                }
-                export::export_graph_as_png(
-                    &graph_nodes,
-                    &PathBuf::from(filename),
-                    detected_languages,
-                )
-                .map_err(|e| format!("Failed to export PNG: {e}"))?;
-                if verbose {
-                    println!("Successfully exported to {filename}");
-                }
-            }
-            filename if filename.ends_with(".jpg") || filename.ends_with(".jpeg") => {
-                confirm_overwrite(Path::new(filename), force, &mut io::stdin().lock())?;
-                if verbose {
-                    println!("Exporting graph to JPEG: {filename}");
-                }
-                export::export_graph_as_jpeg(
-                    &graph_nodes,
-                    &PathBuf::from(filename),
-                    detected_languages,
-                )
-                .map_err(|e| format!("Failed to export JPEG: {e}"))?;
-                if verbose {
-                    println!("Successfully exported to {filename}");
-                }
-            }
-            _ => {
-                return Err(format!("Unsupported output format: {filename}"));
-            }
-        }
-    } else {
-        // Default to GUI if no output specified
-        #[cfg(not(test))]
-        {
-            run_gui(graph_nodes, &project_path)
-                .map_err(|e| format!("Failed to launch GUI: {e}"))?;
-        }
-        return Ok(());
-    }
+    Ok(ProjectGraph {
+        root,
+        graph_nodes,
+        detected_languages,
+    })
+}
 
+fn print_resolved_nodes(graph_nodes: &[GraphNode]) {
+    println!("\nResolved {} nodes with connections:", graph_nodes.len());
+    for gnode in graph_nodes {
+        println!(
+            "  {} ({:?}):",
+            gnode.data().file().file_name().unwrap().to_string_lossy(),
+            gnode.data().language(),
+        );
+        println!("    Functions: {}", gnode.data().functions().len());
+        println!("    Containers: {}", gnode.data().containers().len());
+        println!("    Imports: {}", gnode.data().imports().len());
+        println!("    Dependencies: {}", gnode.edges().len());
+
+        if !gnode.edges().is_empty() {
+            println!("    Depends on:");
+            for edge in gnode.edges() {
+                println!("      -> {}", edge.file_name().unwrap().to_string_lossy());
+            }
+        }
+        println!();
+    }
+}
+
+/// Writes the project's graph to `output`, in the format its extension names.
+fn export_project(
+    project: &ProjectGraph,
+    output: &Path,
+    force: bool,
+    verbose: bool,
+) -> Result<(), String> {
+    let format = ExportFormat::from_path(output)?;
+    confirm_overwrite(output, force, &mut io::stdin().lock())?;
+    if verbose {
+        println!("Exporting graph to {format}: {}", output.display());
+    }
+    export::export_graph(
+        format,
+        &project.graph_nodes,
+        output,
+        project.detected_languages.clone(),
+    )
+    .map_err(|e| format!("Failed to export {format}: {e}"))?;
+    if verbose {
+        println!("Successfully exported to {}", output.display());
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn launch_gui(project: ProjectGraph) -> Result<(), String> {
+    seiri_cli::gui::run_gui(project.graph_nodes, &project.root)
+        .map_err(|e| format!("Failed to launch GUI: {e}"))
+}
+
+/// Tests exercise everything up to the window, which they cannot open.
+#[cfg(test)]
+fn launch_gui(_project: ProjectGraph) -> Result<(), String> {
     Ok(())
 }
 
@@ -376,98 +410,189 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_non_existent_path() {
-        let temp_dir = TempDir::new().unwrap();
-        let non_existent = temp_dir.path().join("non_existent_dir_12345");
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(std::iter::once("seiri").chain(args.iter().copied()))
+            .unwrap_or_else(|e| panic!("{args:?} should parse: {e}"))
+    }
 
-        let args = Cli {
-            project_path: Some(non_existent.clone()),
-            output_filename: Some("output.txt".to_string()),
-            verbose: false,
-            version: false,
-            no_gitignore: false,
-            force: false,
-            update: false,
-        };
+    fn parse_error(args: &[&str]) -> clap::Error {
+        match Cli::try_parse_from(std::iter::once("seiri").chain(args.iter().copied())) {
+            Ok(_) => panic!("{args:?} should be rejected"),
+            Err(e) => e,
+        }
+    }
 
-        let result = args.validate();
-
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("does not exist"));
+    fn path_arg(path: &Path) -> &str {
+        path.to_str().expect("temp paths are valid UTF-8")
     }
 
     #[test]
-    fn test_existing_file() {
+    fn bare_invocation_opens_the_gui_on_the_current_directory() {
+        let args = parse(&[]);
+        assert!(args.command.is_none());
+        assert!(args.global.path.is_none());
+    }
+
+    #[test]
+    fn path_flag_sets_the_project_path() {
+        let args = parse(&["--path", "some/project"]);
+        assert!(args.command.is_none());
+        assert_eq!(args.global.path, Some(PathBuf::from("some/project")));
+    }
+
+    #[test]
+    fn positional_project_path_is_rejected() {
+        parse_error(&["some/project"]);
+        parse_error(&["some/project", "graph.svg"]);
+        parse_error(&["some/project", "gui"]);
+    }
+
+    #[test]
+    fn old_positional_syntax_gets_a_migration_hint() {
+        for argv in [&["some/project"][..], &[".", "graph.svg"], &[".", "gui"]] {
+            let hint = old_syntax_hint(&parse_error(argv)).expect("hint expected");
+            assert!(hint.contains("--path"), "{hint}");
+            assert!(hint.contains("seiri export"), "{hint}");
+        }
+    }
+
+    #[test]
+    fn other_parse_errors_get_no_migration_hint() {
+        assert!(old_syntax_hint(&parse_error(&["export"])).is_none());
+        assert!(old_syntax_hint(&parse_error(&["--bogus"])).is_none());
+    }
+
+    #[test]
+    fn help_describes_seiri_rather_than_the_shared_options() {
+        use clap::CommandFactory;
+        let about = Cli::command().get_about().map(ToString::to_string);
+        assert_eq!(about.as_deref(), Some(env!("CARGO_PKG_DESCRIPTION")));
+    }
+
+    #[test]
+    fn export_takes_an_output_file() {
+        let Some(Command::Export(export)) = parse(&["export", "graph.svg"]).command else {
+            panic!("expected the export subcommand");
+        };
+        assert_eq!(export.output, "graph.svg");
+        assert!(!export.force);
+    }
+
+    #[test]
+    fn export_requires_an_output_file() {
+        parse_error(&["export"]);
+    }
+
+    #[test]
+    fn global_flags_work_before_or_after_the_subcommand() {
+        for argv in [
+            ["--path", "p", "-v", "--no-gitignore", "export", "out.svg"],
+            ["export", "out.svg", "--path", "p", "-v", "--no-gitignore"],
+        ] {
+            let args = parse(&argv);
+            assert_eq!(args.global.path, Some(PathBuf::from("p")), "{argv:?}");
+            assert!(args.global.verbose, "{argv:?}");
+            assert!(args.global.no_gitignore, "{argv:?}");
+            assert!(matches!(args.command, Some(Command::Export(_))), "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn force_flag_belongs_to_export() {
+        for flag in ["-f", "--force"] {
+            let Some(Command::Export(export)) = parse(&["export", "out.svg", flag]).command else {
+                panic!("expected the export subcommand");
+            };
+            assert!(export.force);
+        }
+        parse_error(&["--force"]);
+    }
+
+    #[test]
+    fn update_is_a_subcommand() {
+        let args = parse(&["update", "-v"]);
+        assert!(matches!(args.command, Some(Command::Update)));
+        assert!(args.global.verbose);
+        assert!(args.validate().is_ok());
+        parse_error(&["--update"]);
+    }
+
+    #[test]
+    fn version_flag_still_parses() {
+        assert!(parse(&["--version"]).version);
+        assert!(parse(&["-V"]).version);
+    }
+
+    #[test]
+    fn validate_rejects_a_missing_project_path() {
+        let temp_dir = TempDir::new().unwrap();
+        let missing = temp_dir.path().join("non_existent_dir_12345");
+
+        let error = parse(&["--path", path_arg(&missing)])
+            .validate()
+            .unwrap_err();
+        assert!(error.contains("does not exist"), "{error}");
+    }
+
+    #[test]
+    fn validate_rejects_bad_export_file_names() {
+        let cases = [
+            ("graph.txt", "Unsupported output format"),
+            (" ", "cannot be empty"),
+        ];
+        for (output, expected) in cases {
+            let error = parse(&["export", output]).validate().unwrap_err();
+            assert!(error.contains(expected), "{output:?}: {error}");
+        }
+
+        let nested = format!("out{}graph.svg", std::path::MAIN_SEPARATOR);
+        let error = parse(&["export", &nested]).validate().unwrap_err();
+        assert!(error.contains("path separators"), "{error}");
+    }
+
+    #[test]
+    fn run_opens_the_gui_for_a_single_file() {
         let temp_dir = TempDir::new().unwrap();
         let temp_file = temp_dir.path().join("test_file.py");
         File::create(&temp_file).unwrap();
 
-        let args = Cli {
-            project_path: Some(temp_file),
-            output_filename: None,
-            verbose: false,
-            version: false,
-            no_gitignore: false,
-            force: false,
-            update: false,
-        };
-
-        let result = run(args);
-        assert!(result.is_ok());
+        assert!(run(parse(&["--path", path_arg(&temp_file)])).is_ok());
+        assert!(run(parse(&["--path", path_arg(&temp_file), "-v"])).is_ok());
     }
 
     #[test]
-    fn test_existing_directory() {
+    fn run_fails_on_a_directory_without_supported_files() {
         let temp_dir = TempDir::new().unwrap();
 
-        // Test with explicit path
-        let args = Cli {
-            project_path: Some(temp_dir.path().to_path_buf()),
-            output_filename: None,
-            verbose: false,
-            version: false,
-            no_gitignore: false,
-            force: false,
-            update: false,
-        };
-        let result = run(args);
-        // we expect an error since the directory is empty
-        assert!(result.is_err());
-
-        // Test with default (current) directory
-        let args = Cli {
-            project_path: None,
-            output_filename: None,
-            verbose: false,
-            version: false,
-            no_gitignore: false,
-            force: false,
-            update: false,
-        };
-        let result = run(args);
-        assert!(result.is_ok());
+        let error = run(parse(&["--path", path_arg(temp_dir.path())])).unwrap_err();
+        assert!(error.contains("No supported language files"), "{error}");
     }
 
     #[test]
-    fn test_verbose_output() {
+    fn run_defaults_to_the_current_directory() {
+        assert!(run(parse(&[])).is_ok());
+    }
+
+    #[test]
+    fn export_project_writes_the_requested_format() {
         let temp_dir = TempDir::new().unwrap();
-        let temp_file = temp_dir.path().join("test.rs");
-        File::create(&temp_file).unwrap();
+        let project_dir = temp_dir.path().join("project");
+        fs::create_dir(&project_dir).unwrap();
+        fs::write(project_dir.join("a.py"), "import b\n").unwrap();
+        fs::write(project_dir.join("b.py"), "def f():\n    return 1\n").unwrap();
 
-        let args = Cli {
-            project_path: Some(temp_file),
-            output_filename: None,
-            verbose: true,
-            version: false,
-            no_gitignore: false,
-            force: false,
-            update: false,
-        };
+        let global = parse(&["--path", path_arg(&project_dir)]).global;
+        let project = build_project_graph(&global).unwrap();
+        assert!(project.root.is_absolute());
+        assert_eq!(project.graph_nodes.len(), 2);
 
-        let result = run(args);
+        let svg = temp_dir.path().join("graph.svg");
+        export_project(&project, Path::new(&svg), false, false).unwrap();
+        assert!(fs::read_to_string(&svg).unwrap().contains("<svg"));
 
-        assert!(result.is_ok());
+        let jpeg = temp_dir.path().join("graph.jpeg");
+        export_project(&project, Path::new(&jpeg), false, false).unwrap();
+        assert_eq!(&fs::read(&jpeg).unwrap()[0..2], &[0xFF, 0xD8]);
     }
 
     #[test]
@@ -511,15 +636,6 @@ mod tests {
     }
 
     #[test]
-    fn test_update_flag_parses_without_project_path() {
-        let args = Cli::try_parse_from(["seiri", "--update"]).unwrap();
-
-        assert!(args.update);
-        assert!(args.project_path.is_none());
-        assert!(args.validate().is_ok());
-    }
-
-    #[test]
     fn unparsed_files_warning_is_silent_when_every_file_parsed() {
         assert!(unparsed_files_warning(&[], false).is_none());
         assert!(unparsed_files_warning(&[], true).is_none());
@@ -540,18 +656,6 @@ mod tests {
         let verbose = unparsed_files_warning(&failed, true).expect("warning expected");
         assert!(verbose.contains("bad7.rs"));
         assert!(!verbose.contains("more"));
-    }
-
-    #[test]
-    fn test_force_flag_parses() {
-        let args = Cli::try_parse_from(["seiri", "--force"]).unwrap();
-        assert!(args.force);
-
-        let args = Cli::try_parse_from(["seiri", "-f"]).unwrap();
-        assert!(args.force);
-
-        let args = Cli::try_parse_from(["seiri"]).unwrap();
-        assert!(!args.force);
     }
 
     #[test]
