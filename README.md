@@ -90,7 +90,7 @@ seiri update
 ```
 
 * `--path <path>` - File or directory to analyze (default: the current directory)
-* `export <file>` - Export the graph to an image instead of opening the GUI; the extension picks `SVG`, `PNG`, or `JPEG`
+* `export <file>` - Export the graph instead of opening the GUI; the extension picks `SVG`, `PNG`, `JPEG`, or a `JSON` report of the graph and its metrics
 * `update` - Update the binary to the latest GitHub release
 * `-v`/`--verbose` - Show detailed logging about file detection and parsing
 * `--no-gitignore` - Do not respect `.gitignore` file if present
