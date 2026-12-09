@@ -148,6 +148,14 @@ impl Camera {
         let size = DEFAULT_VIEWPORT_SIZE / self.zoom_level;
         self.viewport = Rect::from_center_size(bounds.center(), vec2(size, size));
     }
+
+    /// Pans so `world_pos` sits at the center of the canvas, keeping the zoom level.
+    pub fn center_on(&mut self, world_pos: Pos2) {
+        if !world_pos.is_finite() {
+            return;
+        }
+        self.viewport = Rect::from_center_size(world_pos, self.viewport.size());
+    }
 }
 
 #[cfg(test)]
@@ -340,5 +348,44 @@ mod tests {
         camera.pan(vec2(50.0, 50.0), &canvas_rect);
 
         assert_eq!(camera.viewport, viewport_before);
+    }
+
+    // --- center_on ---
+
+    #[test]
+    fn center_on_maps_world_point_to_canvas_center() {
+        let mut camera = Camera::default();
+        let canvas_rect = Rect::from_min_size(pos2(48.0, 30.0), vec2(1200.0, 700.0));
+        let target = pos2(1234.5, -321.0);
+
+        camera.center_on(target);
+
+        let screen = camera.world_to_screen(target, &canvas_rect);
+        assert!(
+            (screen - canvas_rect.center()).length() < 1e-3,
+            "{screen:?}"
+        );
+    }
+
+    #[test]
+    fn center_on_preserves_zoom_level() {
+        let mut camera = Camera::default();
+        let canvas_rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        camera.zoom_at(2.5, canvas_rect.center(), &canvas_rect);
+        let zoom_before = camera.zoom_level();
+
+        camera.center_on(pos2(10.0, 20.0));
+
+        assert_eq!(camera.zoom_level(), zoom_before);
+    }
+
+    #[test]
+    fn center_on_ignores_non_finite_points() {
+        let mut camera = Camera::default();
+        let before = camera.viewport;
+
+        camera.center_on(pos2(f32::NAN, 0.0));
+
+        assert_eq!(camera.viewport, before);
     }
 }
