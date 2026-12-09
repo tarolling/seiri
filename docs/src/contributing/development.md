@@ -44,6 +44,7 @@ This site is built with [mdBook](https://rust-lang.github.io/mdBook/) from the `
 
 ```sh
 cargo install mdbook mdbook-mermaid
+mdbook-mermaid install docs   # generates the mermaid scripts (not committed)
 mdbook serve docs --open
 ```
 

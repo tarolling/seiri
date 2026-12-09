@@ -54,6 +54,7 @@ cargo tarpaulin --verbose --all-features --workspace --timeout 120 \
 
 # Docs site (mdBook, sources in docs/src, deployed to GitHub Pages by .github/workflows/docs.yml)
 cargo install mdbook mdbook-mermaid
+mdbook-mermaid install docs   # generates the mermaid scripts (not committed)
 mdbook serve docs --open
 ```
 

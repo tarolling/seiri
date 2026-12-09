@@ -35,7 +35,9 @@ jobs:
           tool: mdbook@0.5.4,mdbook-mermaid@0.17.1
 
       - name: Build book
-        run: mdbook build docs
+        run: |
+          mdbook-mermaid install docs
+          mdbook build docs
 
       - name: Configure Pages
         if: github.event_name != 'pull_request'
