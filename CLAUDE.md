@@ -42,6 +42,10 @@ cargo test
 cargo test <test_name>          # run a single test by name (substring match)
 cargo test --package seiri-cli test_cpp_layout_sugiyama_and_circular  # run one exact test
 
+# Install scripts (install.sh / install.ps1); .github/workflows/install.yml also runs them end to end
+sh tests/install/install_sh_test.sh
+Invoke-Pester tests/install     # Pester 5
+
 # Benchmarks: parallel parsing throughput, one row per supported language
 cargo bench
 cargo bench -- --rust ~/src/serde --python ~/src/django \

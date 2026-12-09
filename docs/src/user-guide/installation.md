@@ -1,5 +1,43 @@
 # Installation
 
+## Install script
+
+The install script detects your platform and architecture and downloads the matching prebuilt binary from the latest [release](https://github.com/tarolling/seiri/releases/latest). It checks the archive against its published SHA-256 checksum, installs `seiri`, and stops with an error if no release supports your platform.
+
+On Linux or macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tarolling/seiri/main/install.sh | sh
+```
+
+On Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/tarolling/seiri/main/install.ps1 | iex
+```
+
+### Options
+
+| `install.sh` | `install.ps1` | Environment variable | Default |
+| --- | --- | --- | --- |
+| `--version <VERSION>` | `-Version <VERSION>` | `SEIRI_VERSION` | Latest release |
+| `--install-dir <DIR>` | `-InstallDir <DIR>` | `SEIRI_INSTALL_DIR` | `~/.local/bin` (Linux, macOS), `%LOCALAPPDATA%\Programs\seiri` (Windows) |
+| | `-NoModifyPath` | `SEIRI_NO_MODIFY_PATH` | Off |
+
+To pass options through a pipe:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tarolling/seiri/main/install.sh | sh -s -- --version 0.4.3
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/tarolling/seiri/main/install.ps1))) -Version 0.4.3
+```
+
+On Windows, the script adds the install directory to your user `PATH` unless you pass `-NoModifyPath`. On Linux and macOS, it prints the line to add to your shell profile if the directory is not on your `PATH` already.
+
+The Linux binary needs glibc 2.35 or newer (Ubuntu 22.04 or later) and the GUI libraries listed under [Linux build dependencies](#linux-build-dependencies). On other platforms, such as Linux on ARM or musl-based distributions like Alpine, install [with cargo](#with-cargo) instead.
+
 ## Prebuilt binaries
 
 Every [release](https://github.com/tarolling/seiri/releases/latest) ships archives for these targets:

@@ -1,0 +1,190 @@
+name: Install scripts
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "install.sh"
+      - "install.ps1"
+      - "tests/install/**"
+      - ".github/workflows/install.yml"
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "install.sh"
+      - "install.ps1"
+      - "tests/install/**"
+      - ".github/workflows/install.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-sh:
+    name: Lint (shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run shellcheck
+        run: shellcheck -x install.sh tests/install/install_sh_test.sh
+
+  lint-ps:
+    name: Lint (PSScriptAnalyzer)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          }
+          $findings = Invoke-ScriptAnalyzer -Path install.ps1
+          $findings | Format-Table RuleName, Severity, Line, Message -Wrap
+          if ($findings) { exit 1 }
+
+  unit-sh:
+    name: Unit (sh, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run tests
+        run: sh tests/install/install_sh_test.sh
+
+  unit-ps:
+    name: Unit (${{ matrix.shell }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [ powershell, pwsh ]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run Pester
+        run: |
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -ge 5 })) {
+            Install-Module Pester -MinimumVersion 5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.0
+          $result = Invoke-Pester tests/install -PassThru -Output Detailed
+          if ($result.FailedCount -gt 0 -or $result.Result -ne 'Passed') { exit 1 }
+
+  e2e-sh:
+    name: End to end (sh, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-22.04, ubuntu-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install latest release from a pipe
+        run: |
+          sh -s -- --install-dir "$RUNNER_TEMP/latest" < install.sh
+          "$RUNNER_TEMP/latest/seiri" --version
+
+      - name: Install a pinned release
+        run: |
+          SEIRI_INSTALL_DIR="$RUNNER_TEMP/pinned" sh install.sh --version 0.4.3
+          "$RUNNER_TEMP/pinned/seiri" --version | grep -F "version 0.4.3"
+
+      - name: Fail on a missing release
+        run: |
+          if sh install.sh --version 0.0.0 --install-dir "$RUNNER_TEMP/missing"; then
+            echo "expected install.sh to fail for a missing release"
+            exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/missing/seiri"
+
+  e2e-musl:
+    name: End to end (sh, musl rejected)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Refuse to install on Alpine
+        run: |
+          if output=$(docker run --rm -v "$PWD:/src:ro" alpine:3 sh /src/install.sh 2>&1); then
+            echo "expected install.sh to fail on musl"
+            exit 1
+          fi
+          echo "$output"
+          echo "$output" | grep -F "musl"
+
+  e2e-ps:
+    name: End to end (${{ matrix.shell }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [ powershell, pwsh ]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install latest release
+        run: |
+          .\install.ps1 -InstallDir "$env:RUNNER_TEMP\latest" -NoModifyPath
+          & "$env:RUNNER_TEMP\latest\seiri.exe" --version
+
+      - name: Install a pinned release
+        run: |
+          .\install.ps1 -Version 0.4.3 -InstallDir "$env:RUNNER_TEMP\pinned" -NoModifyPath
+          $output = & "$env:RUNNER_TEMP\pinned\seiri.exe" --version
+          if ($output -notmatch 'version 0\.4\.3') { throw "unexpected version output: $output" }
+
+      - name: Install through Invoke-Expression and update the user PATH
+        run: |
+          $dir = "$env:RUNNER_TEMP\iex"
+          $env:SEIRI_INSTALL_DIR = $dir
+          Get-Content -Raw .\install.ps1 | Invoke-Expression
+          & "$dir\seiri.exe" --version
+          $userPath = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          if (($userPath -split ';') -notcontains $dir) { throw "$dir was not added to the user PATH: $userPath" }
+
+      - name: Fail on a missing release
+        run: |
+          $failed = $false
+          try {
+            .\install.ps1 -Version 0.0.0 -InstallDir "$env:RUNNER_TEMP\missing" -NoModifyPath
+          } catch {
+            $failed = $_.Exception.Message -match 'could not download'
+          }
+          if (-not $failed) { throw 'expected install.ps1 to fail for a missing release' }
+          if (Test-Path "$env:RUNNER_TEMP\missing\seiri.exe") { throw 'seiri.exe should not be installed' }
