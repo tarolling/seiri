@@ -34,6 +34,11 @@ pub trait LanguageResolver {
     /// Resolve an import path to a file path for this language.
     fn resolve_import(&self, import_path: &str, from_file: &Path) -> Option<PathBuf>;
 
+    /// Whether `import` refers to code in the project. Defaults to the parser's classification.
+    fn is_local(&self, import: &Import, _from_file: &Path) -> bool {
+        import.is_local()
+    }
+
     /// Get additional edges from external references.
     fn resolve_external_references(
         &self,
@@ -95,10 +100,22 @@ impl GraphBuilder {
             let node = &node_map[file_path];
             let mut edges = Vec::new();
             let mut resolved_imports = HashSet::new();
+            let mut data = node.clone();
 
             // Use language-specific resolver
             if let Some(resolver) = self.resolvers.get(node.language()) {
-                let mut imports: Vec<&Import> = node.imports().iter().collect();
+                // The resolver has the final say on locality; the node carries its answer
+                let classified: HashSet<Import> = node
+                    .imports()
+                    .iter()
+                    .map(|import| {
+                        let is_local = resolver.is_local(import, file_path);
+                        Import::new(import.path().to_string(), is_local)
+                    })
+                    .collect();
+                data = data.with_imports(classified);
+
+                let mut imports: Vec<&Import> = data.imports().iter().collect();
                 imports.sort_by(|a, b| a.path().cmp(b.path()));
 
                 for import in imports {
@@ -129,7 +146,7 @@ impl GraphBuilder {
                 }
             }
 
-            graph_nodes.push(GraphNode::new(node.clone(), edges));
+            graph_nodes.push(GraphNode::new(data, edges));
         }
 
         graph_nodes
@@ -156,6 +173,55 @@ mod tests {
             HashSet::new(),
         );
         (path, node)
+    }
+
+    fn python_file(path: &str, imports: &[&str]) -> (PathBuf, FileNode) {
+        let path = PathBuf::from(path);
+        let imports: HashSet<Import> = imports
+            .iter()
+            .map(|i| Import::new(i.to_string(), false))
+            .collect();
+        let node = FileNode::new(
+            path.clone(),
+            10,
+            Language::Python,
+            imports,
+            HashSet::new(),
+            HashSet::new(),
+            HashSet::new(),
+        );
+        (path, node)
+    }
+
+    #[test]
+    fn build_graph_edges_uses_the_resolvers_import_locality() {
+        let project_root = PathBuf::from("/project");
+        let node_map: HashMap<PathBuf, FileNode> = [
+            python_file("/project/main.py", &["pkg.helpers", "requests"]),
+            python_file("/project/pkg/helpers.py", &[]),
+        ]
+        .into_iter()
+        .collect();
+
+        let graph_nodes = GraphBuilder::new().build_graph_edges(&node_map, &project_root);
+
+        let main = &graph_nodes[0];
+        assert_eq!(main.data().file(), &PathBuf::from("/project/main.py"));
+        assert_eq!(
+            main.edges(),
+            &vec![PathBuf::from("/project/pkg/helpers.py")]
+        );
+
+        let locality: HashMap<&str, bool> = main
+            .data()
+            .imports()
+            .iter()
+            .map(|i| (i.path(), i.is_local()))
+            .collect();
+        assert_eq!(
+            locality,
+            HashMap::from([("pkg.helpers", true), ("requests", false)])
+        );
     }
 
     fn rust_file_with_external_refs(path: &str, external_refs: &[&str]) -> (PathBuf, FileNode) {

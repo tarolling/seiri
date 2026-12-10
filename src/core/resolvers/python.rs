@@ -1,4 +1,5 @@
-use super::{LanguageResolver, is_within_project};
+use super::LanguageResolver;
+use crate::core::defs::Import;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -6,6 +7,10 @@ use std::path::{Path, PathBuf};
 pub struct PythonResolver {
     /// Project root directory
     project_root: PathBuf,
+    /// Python files in the project
+    modules: HashSet<PathBuf>,
+    /// Directories holding project Python files, which may be namespace packages
+    packages: HashSet<PathBuf>,
 }
 
 impl PythonResolver {
@@ -13,85 +18,99 @@ impl PythonResolver {
         Self::default()
     }
 
-    /// Resolves an absolute import path (e.g., `my_app.utils`) from the project root
-    fn resolve_absolute(&self, import_path: &str) -> Option<PathBuf> {
-        // Convert 'my.module.name' to an OS-specific path 'my/module/name'
-        let relative_path = PathBuf::from(import_path.replace('.', std::path::MAIN_SEPARATOR_STR));
-        let mut potential_path = self.project_root.join(relative_path);
-
-        // 1. Check if it's a '.py' file (e.g., /root/my/module/name.py)
-        potential_path.set_extension("py");
-        if potential_path.is_file() && is_within_project(&potential_path, &self.project_root) {
-            return Some(potential_path);
+    /// Directories an absolute import is searched from, highest priority first.
+    fn search_roots(&self, from_file: &Path) -> Vec<PathBuf> {
+        let mut roots = vec![self.project_root.clone(), self.project_root.join("src")];
+        if let Some(parent) = from_file.parent()
+            && !roots.iter().any(|root| root == parent)
+        {
+            roots.push(parent.to_path_buf());
         }
+        roots
+    }
 
-        // 2. Check if it's a package (e.g., /root/my/module/name/__init__.py)
-        potential_path.set_extension(""); // Unset '.py' before joining
-        let init_path = potential_path.join("__init__.py");
-        if init_path.is_file() && is_within_project(&init_path, &self.project_root) {
-            return Some(init_path);
+    /// Joins the segments of a dotted module path (e.g. `a.b`) onto `base`.
+    fn module_dir(base: &Path, module: &str) -> PathBuf {
+        let mut path = base.to_path_buf();
+        path.extend(module.split('.'));
+        path
+    }
+
+    /// Finds the file for `module` under `base`: `a/b.py` or the package `a/b/__init__.py`.
+    fn module_file(&self, base: &Path, module: &str) -> Option<PathBuf> {
+        if module.is_empty() {
+            return None;
         }
+        let path = Self::module_dir(base, module);
+        [path.with_extension("py"), path.join("__init__.py")]
+            .into_iter()
+            .find(|candidate| self.modules.contains(candidate))
+    }
 
-        None
+    /// Resolves an absolute import path (e.g., `my_app.utils`) from the search roots
+    fn resolve_absolute(&self, import_path: &str, from_file: &Path) -> Option<PathBuf> {
+        self.search_roots(from_file)
+            .iter()
+            .find_map(|root| self.module_file(root, import_path))
     }
 
     /// Resolves a relative import path (e.g., `.utils` or `..api.routes`) from the file's location
     fn resolve_relative(&self, import_path: &str, from_file: &Path) -> Option<PathBuf> {
-        let mut relative_level = 0;
-        let mut module_spec = import_path;
+        let module_spec = import_path.trim_start_matches('.');
+        let relative_level = import_path.len() - module_spec.len();
 
-        // Count leading dots to determine how many levels to go up
-        while module_spec.starts_with('.') {
-            relative_level += 1;
-            module_spec = &module_spec[1..];
-        }
-
-        // Determine the base directory for the search
+        // One leading dot is the file's own package; each further dot goes up a level
         let mut base_dir = from_file.parent()?.to_path_buf();
         for _ in 1..relative_level {
             base_dir.pop();
         }
 
-        // If module_spec is empty, we are importing the package itself (e.g., from . import foo)
+        // An empty module_spec names the package itself (e.g., from . import foo)
         if module_spec.is_empty() {
             let init_path = base_dir.join("__init__.py");
-            return if init_path.is_file() && is_within_project(&init_path, &self.project_root) {
-                Some(init_path)
-            } else {
-                None
-            };
+            return self.modules.contains(&init_path).then_some(init_path);
         }
 
-        // Convert the rest of the module path
-        let module_path = PathBuf::from(module_spec.replace('.', std::path::MAIN_SEPARATOR_STR));
-        let mut target_path = base_dir.join(module_path);
+        self.module_file(&base_dir, module_spec)
+    }
 
-        // Check for .py file or package
-        target_path.set_extension("py");
-        if target_path.is_file() && is_within_project(&target_path, &self.project_root) {
-            return Some(target_path);
-        }
-        target_path.set_extension("");
-        let init_path = target_path.join("__init__.py");
-        if init_path.is_file() && is_within_project(&init_path, &self.project_root) {
-            return Some(init_path);
-        }
-
-        None
+    /// Whether `import_path` names a namespace package: a project directory without `__init__.py`.
+    fn is_namespace_package(&self, import_path: &str, from_file: &Path) -> bool {
+        self.search_roots(from_file)
+            .iter()
+            .any(|root| self.packages.contains(&Self::module_dir(root, import_path)))
     }
 }
 
 impl LanguageResolver for PythonResolver {
-    fn build_module_map(&mut self, _files: &[PathBuf], project_root: &Path) {
+    fn build_module_map(&mut self, files: &[PathBuf], project_root: &Path) {
         self.project_root = project_root.to_path_buf();
+        self.modules.clear();
+        self.packages.clear();
+
+        for file in files.iter().filter(|file| file.starts_with(project_root)) {
+            self.modules.insert(file.clone());
+            for dir in file.ancestors().skip(1) {
+                if dir == project_root || !self.packages.insert(dir.to_path_buf()) {
+                    break;
+                }
+            }
+        }
     }
 
     fn resolve_import(&self, import_path: &str, from_file: &Path) -> Option<PathBuf> {
         if import_path.starts_with('.') {
             self.resolve_relative(import_path, from_file)
         } else {
-            self.resolve_absolute(import_path)
+            self.resolve_absolute(import_path, from_file)
         }
+    }
+
+    fn is_local(&self, import: &Import, from_file: &Path) -> bool {
+        let path = import.path();
+        path.starts_with('.')
+            || self.resolve_absolute(path, from_file).is_some()
+            || self.is_namespace_package(path, from_file)
     }
 
     fn resolve_external_references(
@@ -107,99 +126,182 @@ impl LanguageResolver for PythonResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::{self, File};
-    use tempfile::TempDir;
 
-    /// Helper to create a mock Python project:
+    fn root() -> PathBuf {
+        PathBuf::from("/project")
+    }
+
+    /// Builds a resolver over `files`, given relative to the project root.
+    fn resolver_for(files: &[&str]) -> PythonResolver {
+        let files: Vec<PathBuf> = files.iter().map(|f| root().join(f)).collect();
+        let mut resolver = PythonResolver::new();
+        resolver.build_module_map(&files, &root());
+        resolver
+    }
+
+    fn absolute(path: &str) -> Import {
+        Import::new(path.to_string(), false)
+    }
+
     /// /
     /// ├── main.py
     /// ├── utils.py
     /// └── api/
     ///     ├── __init__.py
     ///     └── routes.py
-    fn setup_test_project(dir: &TempDir) {
-        let root = dir.path();
-        fs::create_dir(root.join("api")).unwrap();
-        File::create(root.join("main.py")).unwrap();
-        File::create(root.join("api/__init__.py")).unwrap();
-        File::create(root.join("api/routes.py")).unwrap();
-        File::create(root.join("utils.py")).unwrap();
+    fn sample_project() -> PythonResolver {
+        resolver_for(&["main.py", "utils.py", "api/__init__.py", "api/routes.py"])
     }
 
     #[test]
     fn test_resolve_absolute_imports() {
-        let temp_dir = TempDir::new().unwrap();
-        setup_test_project(&temp_dir);
-        let root = temp_dir.path();
+        let resolver = sample_project();
+        let from_file = root().join("main.py");
 
-        let mut resolver = PythonResolver::new();
-        resolver.build_module_map(&[], root);
-        let from_file = root.join("main.py");
+        let resolved = resolver.resolve_import("utils", &from_file);
+        assert_eq!(resolved, Some(root().join("utils.py")));
 
-        // Test importing a top-level module
-        let resolved = resolver.resolve_import("utils", &from_file).unwrap();
-        assert_eq!(resolved, root.join("utils.py"));
+        let resolved = resolver.resolve_import("api", &from_file);
+        assert_eq!(resolved, Some(root().join("api/__init__.py")));
 
-        // Test importing a package
-        let resolved = resolver.resolve_import("api", &from_file).unwrap();
-        assert_eq!(resolved, root.join("api/__init__.py"));
-
-        // Test importing a submodule
-        let resolved = resolver.resolve_import("api.routes", &from_file).unwrap();
-        assert_eq!(resolved, root.join("api/routes.py"));
+        let resolved = resolver.resolve_import("api.routes", &from_file);
+        assert_eq!(resolved, Some(root().join("api/routes.py")));
     }
 
     #[test]
     fn test_resolve_relative_imports() {
-        let temp_dir = TempDir::new().unwrap();
-        setup_test_project(&temp_dir);
-        let root = temp_dir.path();
+        let resolver = sample_project();
+        let from_file = root().join("api/routes.py");
 
-        let mut resolver = PythonResolver::new();
-        resolver.build_module_map(&[], root);
-        let from_file = root.join("api/routes.py");
+        // `from . import ...` names the current package's __init__.py
+        let resolved = resolver.resolve_import(".", &from_file);
+        assert_eq!(resolved, Some(root().join("api/__init__.py")));
 
-        // Test `from . import ...` which should resolve to the current package's __init__.py
-        let resolved = resolver.resolve_import(".", &from_file).unwrap();
-        assert_eq!(resolved, root.join("api/__init__.py"));
-
-        // Test `from ..utils import ...`
-        let resolved = resolver.resolve_import("..utils", &from_file).unwrap();
-        assert_eq!(resolved, root.join("utils.py"));
+        let resolved = resolver.resolve_import("..utils", &from_file);
+        assert_eq!(resolved, Some(root().join("utils.py")));
     }
 
     #[test]
     fn test_import_non_existent_module() {
-        let temp_dir = TempDir::new().unwrap();
-        setup_test_project(&temp_dir);
-        let root = temp_dir.path();
+        let resolver = sample_project();
+        let from_file = root().join("main.py");
 
-        let mut resolver = PythonResolver::new();
-        resolver.build_module_map(&[], root);
-        let from_file = root.join("main.py");
-
-        // Absolute
-        let resolved = resolver.resolve_import("non_existent.module", &from_file);
-        assert!(resolved.is_none());
-
-        // Relative
-        let resolved = resolver.resolve_import(".non_existent", &from_file);
-        assert!(resolved.is_none());
+        assert_eq!(
+            resolver.resolve_import("non_existent.module", &from_file),
+            None
+        );
+        assert_eq!(resolver.resolve_import(".non_existent", &from_file), None);
     }
 
     #[test]
     fn test_relative_import_rejects_parent_traversal() {
-        let temp_dir = TempDir::new().unwrap();
-        let project_root = temp_dir.path().join("project");
-        let package = project_root.join("api");
-        fs::create_dir_all(&package).unwrap();
-        File::create(package.join("routes.py")).unwrap();
-        File::create(temp_dir.path().join("outside.py")).unwrap();
-
         let mut resolver = PythonResolver::new();
-        resolver.build_module_map(&[], &project_root);
+        let outside = PathBuf::from("/outside.py");
+        resolver.build_module_map(&[root().join("api/routes.py"), outside], &root());
 
-        let resolved = resolver.resolve_import("...outside", &package.join("routes.py"));
-        assert!(resolved.is_none());
+        let resolved = resolver.resolve_import("...outside", &root().join("api/routes.py"));
+        assert_eq!(resolved, None);
+    }
+
+    #[test]
+    fn files_outside_the_module_map_are_not_resolved() {
+        // e.g. gitignored files, which discovery never hands to the resolver
+        let resolver = resolver_for(&["main.py"]);
+
+        assert_eq!(
+            resolver.resolve_import("ignored", &root().join("main.py")),
+            None
+        );
+    }
+
+    #[test]
+    fn submodule_of_namespace_package_is_local_and_resolves() {
+        let resolver = resolver_for(&["main.py", "pkg/helpers.py"]);
+        let from_file = root().join("main.py");
+
+        assert!(resolver.is_local(&absolute("pkg.helpers"), &from_file));
+        assert_eq!(
+            resolver.resolve_import("pkg.helpers", &from_file),
+            Some(root().join("pkg/helpers.py"))
+        );
+    }
+
+    #[test]
+    fn root_module_imported_from_a_package_is_local_and_resolves() {
+        let resolver = resolver_for(&["main.py", "pkg/__init__.py", "pkg/helpers.py"]);
+        let from_file = root().join("pkg/helpers.py");
+
+        assert!(resolver.is_local(&absolute("main"), &from_file));
+        assert_eq!(
+            resolver.resolve_import("main", &from_file),
+            Some(root().join("main.py"))
+        );
+    }
+
+    #[test]
+    fn locality_needs_the_whole_dotted_path_not_one_segment() {
+        let resolver = resolver_for(&["tools/run.py", "tools/decoder.py"]);
+        let from_file = root().join("tools/run.py");
+
+        assert!(!resolver.is_local(&absolute("json.decoder"), &from_file));
+        assert_eq!(resolver.resolve_import("json.decoder", &from_file), None);
+    }
+
+    #[test]
+    fn unknown_absolute_import_is_external() {
+        let resolver = sample_project();
+
+        assert!(!resolver.is_local(&absolute("requests"), &root().join("main.py")));
+    }
+
+    #[test]
+    fn relative_imports_are_always_local() {
+        let resolver = sample_project();
+        let relative = Import::new(".missing".to_string(), true);
+
+        assert!(resolver.is_local(&relative, &root().join("api/routes.py")));
+    }
+
+    #[test]
+    fn src_layout_resolves_from_the_src_directory() {
+        let resolver = resolver_for(&["src/mypkg/__init__.py", "src/mypkg/a.py", "src/mypkg/b.py"]);
+        let from_file = root().join("src/mypkg/a.py");
+
+        assert!(resolver.is_local(&absolute("mypkg.b"), &from_file));
+        assert_eq!(
+            resolver.resolve_import("mypkg.b", &from_file),
+            Some(root().join("src/mypkg/b.py"))
+        );
+    }
+
+    #[test]
+    fn script_sibling_resolves_from_the_importing_directory() {
+        let resolver = resolver_for(&["scripts/run.py", "scripts/util.py"]);
+        let from_file = root().join("scripts/run.py");
+
+        assert!(resolver.is_local(&absolute("util"), &from_file));
+        assert_eq!(
+            resolver.resolve_import("util", &from_file),
+            Some(root().join("scripts/util.py"))
+        );
+    }
+
+    #[test]
+    fn project_root_wins_over_the_importing_directory() {
+        let resolver = resolver_for(&["util.py", "scripts/run.py", "scripts/util.py"]);
+
+        assert_eq!(
+            resolver.resolve_import("util", &root().join("scripts/run.py")),
+            Some(root().join("util.py"))
+        );
+    }
+
+    #[test]
+    fn namespace_package_is_local_but_has_no_file() {
+        let resolver = resolver_for(&["main.py", "pkg/helpers.py"]);
+        let from_file = root().join("main.py");
+
+        assert!(resolver.is_local(&absolute("pkg"), &from_file));
+        assert_eq!(resolver.resolve_import("pkg", &from_file), None);
     }
 }

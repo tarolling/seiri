@@ -25,8 +25,11 @@ seiri builds a map from module paths to files (for example `src/parser/rust.rs` 
 
 ### Python
 
-- Absolute imports such as `import my_app.utils` resolve from the project root to `my_app/utils.py` or the package `my_app/utils/__init__.py`.
-- Relative imports such as `from .utils import x` or `from ..api import routes` walk up one directory per leading dot, then resolve the same way.
+- Absolute imports such as `import my_app.utils` resolve to `my_app/utils.py` or the package `my_app/utils/__init__.py`. seiri looks from the project root first, then `src/`, then the importing file's folder, and uses the first match.
+- The whole dotted path must match: `import json.decoder` is external even if a `decoder.py` sits next to the importing file.
+- Folders without `__init__.py` (namespace packages) count as packages, so `import my_app.utils` works with or without `my_app/__init__.py`. Importing such a folder itself (`import my_app`) is local but adds no edge, because there is no file to point to.
+- Relative imports such as `from .utils import x` or `from ..api import routes` walk up one directory per leading dot, then resolve the same way. They are always local.
+- Only files seiri scans count: an import of a gitignored file is treated as external.
 
 ### TypeScript
 
