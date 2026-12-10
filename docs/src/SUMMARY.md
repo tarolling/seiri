@@ -7,7 +7,8 @@
 - [Installation](user-guide/installation.md)
 - [Command-Line Usage](user-guide/usage.md)
 - [Interactive GUI](user-guide/gui.md)
-- [Image Exports](user-guide/exports.md)
+- [Exports](user-guide/exports.md)
+- [Checking Changes](user-guide/check.md)
 - [Supported Languages](user-guide/languages.md)
 - [Graph Analysis](user-guide/analysis.md)
 

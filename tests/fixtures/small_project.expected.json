@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {
+      "path": "main.py",
+      "language": "Python",
+      "loc": 7,
+      "betweenness": 0.0,
+      "community": 0
+    },
+    {
+      "path": "models.py",
+      "language": "Python",
+      "loc": 10,
+      "betweenness": 0.05,
+      "community": 1
+    },
+    {
+      "path": "pkg/__init__.py",
+      "language": "Python",
+      "loc": 2,
+      "betweenness": 0.0,
+      "community": 2
+    },
+    {
+      "path": "pkg/helpers.py",
+      "language": "Python",
+      "loc": 6,
+      "betweenness": 0.05,
+      "community": 0
+    },
+    {
+      "path": "pkg/text.py",
+      "language": "Python",
+      "loc": 3,
+      "betweenness": 0.0,
+      "community": 0
+    },
+    {
+      "path": "views.py",
+      "language": "Python",
+      "loc": 7,
+      "betweenness": 0.0,
+      "community": 1
+    }
+  ],
+  "edges": [
+    {
+      "from": "main.py",
+      "to": "models.py"
+    },
+    {
+      "from": "main.py",
+      "to": "pkg/helpers.py"
+    },
+    {
+      "from": "models.py",
+      "to": "views.py"
+    },
+    {
+      "from": "pkg/helpers.py",
+      "to": "pkg/text.py"
+    },
+    {
+      "from": "views.py",
+      "to": "models.py"
+    }
+  ],
+  "cycles": [
+    [
+      "models.py",
+      "views.py"
+    ]
+  ],
+  "community_count": 3,
+  "modularity": {
+    "louvain": 0.3,
+    "directory": 0.22
+  }
+}

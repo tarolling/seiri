@@ -6,9 +6,11 @@
 
 pub mod analysis;
 pub mod core;
+pub mod diff;
 pub mod discovery;
 pub mod export;
 pub mod gui;
 pub mod layout;
 pub mod parsers;
+pub mod report;
 pub mod update;

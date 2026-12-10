@@ -58,7 +58,7 @@ pub fn notify_if_update_available() {
 
     if let Ok(Some(version)) = rx.recv_timeout(UPDATE_CHECK_TIMEOUT) {
         println!(
-            "A new version of seiri is available (v{version}). Run `seiri --update` to install it."
+            "A new version of seiri is available (v{version}). Run `seiri update` to install it."
         );
     }
 }

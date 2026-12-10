@@ -1,12 +1,39 @@
+use crate::core::defs::GraphNode;
 use petgraph::{
     algo::kosaraju_scc,
     graph::{Graph, NodeIndex},
 };
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 
 mod community;
 
 pub use community::{louvain, modularity, partition_by_parent_dir};
+
+/// Builds a petgraph of the dependency edges between `graph_nodes`.
+///
+/// Node index `i` is `graph_nodes[i]`. Edges to files outside `graph_nodes` are dropped.
+pub fn build_dependency_graph(graph_nodes: &[GraphNode]) -> Graph<(), ()> {
+    let mut graph = Graph::new();
+    let node_indices: Vec<NodeIndex> = graph_nodes.iter().map(|_| graph.add_node(())).collect();
+
+    let path_to_index: HashMap<&PathBuf, usize> = graph_nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.data().file(), i))
+        .collect();
+
+    // Resolve each edge by its target file, not by its position in the source's edge list.
+    for (from_idx, node) in graph_nodes.iter().enumerate() {
+        for edge_file in node.edges() {
+            if let Some(&to_idx) = path_to_index.get(edge_file) {
+                graph.add_edge(node_indices[from_idx], node_indices[to_idx], ());
+            }
+        }
+    }
+
+    graph
+}
 
 #[derive(Debug)]
 pub struct GraphAnalysis {
@@ -199,7 +226,65 @@ impl GraphAnalysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::defs::{FileNode, Language};
     use petgraph::Graph;
+
+    fn make_node(path: &str, deps: &[&str]) -> GraphNode {
+        let file_node = FileNode::new(
+            PathBuf::from(path),
+            0,
+            Language::Rust,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        GraphNode::new(file_node, deps.iter().map(PathBuf::from).collect())
+    }
+
+    #[test]
+    fn build_dependency_graph_resolves_edges_by_target_file_not_by_list_position() {
+        let graph_nodes = vec![
+            make_node("a.rs", &["c.rs"]),
+            make_node("b.rs", &[]),
+            make_node("c.rs", &[]),
+        ];
+
+        let graph = build_dependency_graph(&graph_nodes);
+
+        assert!(
+            graph.contains_edge(NodeIndex::new(0), NodeIndex::new(2)),
+            "edge should point at the real target (c.rs, index 2), not the edge's list position (index 0)"
+        );
+        assert!(!graph.contains_edge(NodeIndex::new(0), NodeIndex::new(0)));
+        assert_eq!(graph.edge_count(), 1);
+    }
+
+    #[test]
+    fn build_dependency_graph_resolves_multiple_edges_independently() {
+        let graph_nodes = vec![
+            make_node("a.rs", &[]),
+            make_node("b.rs", &["a.rs", "c.rs"]),
+            make_node("c.rs", &[]),
+        ];
+
+        let graph = build_dependency_graph(&graph_nodes);
+
+        assert!(graph.contains_edge(NodeIndex::new(1), NodeIndex::new(0)));
+        assert!(graph.contains_edge(NodeIndex::new(1), NodeIndex::new(2)));
+        assert!(!graph.contains_edge(NodeIndex::new(1), NodeIndex::new(1)));
+        assert_eq!(graph.edge_count(), 2);
+    }
+
+    #[test]
+    fn build_dependency_graph_drops_edges_to_unknown_files() {
+        let graph_nodes = vec![make_node("a.rs", &["missing.rs"])];
+
+        let graph = build_dependency_graph(&graph_nodes);
+
+        assert_eq!(graph.node_count(), 1);
+        assert_eq!(graph.edge_count(), 0);
+    }
 
     fn create_test_graph(edges: &[(usize, usize)]) -> Graph<(), ()> {
         let mut graph = Graph::new();
