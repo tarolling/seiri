@@ -1,1 +1,1 @@
-D:/_personal/code/seiri/AGENTS.md
+AGENTS.md
