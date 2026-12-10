@@ -114,6 +114,7 @@ The GUI is laid out like a code editor. The activity bar on the left switches th
 * Python
 * TypeScript
 * C++
+* Java
 
 ## Contributing
 
