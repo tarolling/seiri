@@ -7,7 +7,8 @@
 //!
 //! # Real checkouts, one per language: the numbers that matter
 //! cargo bench -- --rust ~/src/serde --python ~/src/django \
-//!                --typescript ~/src/vscode --cpp ~/src/llvm-project
+//!                --typescript ~/src/vscode --cpp ~/src/llvm-project \
+//!                --java ~/src/guava
 //!
 //! # Tune the synthetic corpus / sample count
 //! cargo bench -- --files 2000 --iters 9
@@ -30,11 +31,12 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 /// The languages the benchmark sweeps, in the order they're reported.
-const LANGUAGES: [Language; 4] = [
+const LANGUAGES: [Language; 5] = [
     Language::Rust,
     Language::Python,
     Language::TypeScript,
     Language::Cpp,
+    Language::Java,
 ];
 
 /// How many unparsed files each row lists before summarizing the rest.
@@ -146,6 +148,7 @@ options:
   --python <path>      measure a real Python checkout
   --typescript <path>  measure a real TypeScript checkout
   --cpp <path>         measure a real C++ checkout
+  --java <path>        measure a real Java checkout
   --files <n>          files to generate per language (default 500)
   --iters <n>          timed samples per language (default 5)
   --budget-ms-per-kloc <n>
@@ -168,13 +171,14 @@ fn parse_args() -> Result<Config, String> {
                 println!("{}", usage());
                 std::process::exit(0);
             }
-            "--rust" | "--python" | "--typescript" | "--cpp" => {
+            "--rust" | "--python" | "--typescript" | "--cpp" | "--java" => {
                 let value = iter.next().ok_or_else(|| format!("`{arg}` needs a path"))?;
                 let language = match arg.as_str() {
                     "--rust" => Language::Rust,
                     "--python" => Language::Python,
                     "--typescript" => Language::TypeScript,
-                    _ => Language::Cpp,
+                    "--cpp" => Language::Cpp,
+                    _ => Language::Java,
                 };
                 config.real_paths.insert(language, real_path(value)?);
             }
@@ -258,6 +262,7 @@ fn synthetic_corpus(language: Language, count: usize) -> Corpus {
         Language::Python => ("py", python_source as fn(usize, usize) -> String),
         Language::TypeScript => ("ts", typescript_source as fn(usize, usize) -> String),
         Language::Cpp => ("cpp", cpp_source as fn(usize, usize) -> String),
+        Language::Java => ("java", java_source as fn(usize, usize) -> String),
     };
 
     let mut files = HashMap::with_capacity(count);
@@ -332,6 +337,25 @@ fn cpp_source(i: usize, count: usize) -> String {
          \x20   }}\n\nprivate:\n    int value_;\n}};\n\n\
          int factory{i}() {{ return {i} + {next}; }}\n\n\
          }}  // namespace seiri\n"
+    )
+}
+
+fn java_source(i: usize, count: usize) -> String {
+    let next = (i + 1) % count;
+    format!(
+        "package seiri.bench;\n\n\
+         import java.util.ArrayList;\nimport java.util.List;\n\
+         import seiri.bench.next.Widget{next};\n\n\
+         /** Widget number {i}. */\n\
+         public class Widget{i} {{\n\
+         \x20   private final int value;\n\n\
+         \x20   public Widget{i}(int value) {{\n        this.value = value;\n    }}\n\n\
+         \x20   public int compute(List<Integer> values, Widget{next} other) {{\n\
+         \x20       List<Integer> seen = new ArrayList<>(values);\n\
+         \x20       return value + seen.size() + Math.max(other.hashCode(), {i});\n\
+         \x20   }}\n\n\
+         \x20   private static int factory() {{\n        return {i} + {next};\n    }}\n\
+         }}\n"
     )
 }
 

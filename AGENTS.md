@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 seiri (整理) is a platform-agnostic project visualization tool written in Rust. It parses a codebase in one or more supported languages, resolves the import/reference graph between files, and renders it either interactively (GUI) or as a static SVG/PNG export.
 
-Supported languages: Rust, Python, TypeScript, C++.
+Supported languages: Rust, Python, TypeScript, C++, Java.
 
 ## Engineering practices
 
@@ -51,7 +51,8 @@ Invoke-Pester tests/install     # Pester 5
 # Benchmarks: parallel parsing throughput, one row per supported language
 cargo bench
 cargo bench -- --rust ~/src/serde --python ~/src/django \
-               --typescript ~/src/vscode --cpp ~/src/llvm-project
+               --typescript ~/src/vscode --cpp ~/src/llvm-project \
+               --java ~/src/guava
 
 # Coverage (matches CI; excludes src/main.rs and benches, 70% threshold)
 cargo install cargo-tarpaulin
@@ -80,9 +81,9 @@ Everything except the CLI entry point lives in the `seiri-cli` library (`src/lib
 
 1. **Discovery** (`src/discovery.rs`): `walk_directory` uses the `ignore` crate to walk the project (respecting `.gitignore` unless `--no-gitignore`), then `Language::from_file` (in `src/core/defs.rs`) buckets files by extension.
 
-2. **Parsing** (`src/parsers/{rust,python,typescript,cpp}.rs`): each language has its own tree-sitter grammar and a `parse_<lang>_file` function that walks the AST and produces a `FileNode` (`src/core/defs.rs`) — file path, LOC, imports (with local/external classification), defined functions, defined containers (classes/structs/etc.), and external references. `src/parsers.rs` drives them: `parse_file` dispatches by language and `parse_all_parallel` runs every file across rayon's thread pool (what the CLI uses). It returns a `ParseOutcome`, which pairs the parsed files with the paths that could not be read or parsed so callers can report them. Parsers walk the syntax tree with one `TreeCursor` per file (`advance`/`skip_children`/`descend_into` in `src/parsers.rs`) and dispatch on resolved numeric node kind ids rather than kind names. Parsers are otherwise independent of each other; add a new language by adding a new module here plus a matching resolver (see below) and a `Language` variant.
+2. **Parsing** (`src/parsers/{rust,python,typescript,cpp,java}.rs`): each language has its own tree-sitter grammar and a `parse_<lang>_file` function that walks the AST and produces a `FileNode` (`src/core/defs.rs`) — file path, LOC, imports (with local/external classification), defined functions, defined containers (classes/structs/etc.), and external references. `src/parsers.rs` drives them: `parse_file` dispatches by language and `parse_all_parallel` runs every file across rayon's thread pool (what the CLI uses). It returns a `ParseOutcome`, which pairs the parsed files with the paths that could not be read or parsed so callers can report them. Parsers walk the syntax tree with one `TreeCursor` per file (`advance`/`skip_children`/`descend_into` in `src/parsers.rs`) and dispatch on resolved numeric node kind ids rather than kind names. Parsers are otherwise independent of each other; add a new language by adding a new module here plus a matching resolver (see below) and a `Language` variant.
 
-3. **Resolution** (`src/core/resolvers.rs` + `src/core/resolvers/{rust,python,typescript,cpp}.rs`): each language implements the `LanguageResolver` trait (`build_module_map`, `resolve_import`, `resolve_external_references`) to turn raw import strings into actual file paths within the project (e.g. Rust's `crate::foo::bar` -> `src/foo/bar.rs`). `GraphBuilder` (in `resolvers.rs`) owns one resolver per `Language`, builds each resolver's module map first, then walks every `FileNode`'s imports/external references to produce `GraphNode`s (`FileNode` + resolved edges as `Vec<PathBuf>`). Only local imports become edges; external/library imports are currently skipped.
+3. **Resolution** (`src/core/resolvers.rs` + `src/core/resolvers/{rust,python,typescript,cpp,java}.rs`): each language implements the `LanguageResolver` trait (`build_module_map`, `resolve_import`, `resolve_external_references`) to turn raw import strings into actual file paths within the project (e.g. Rust's `crate::foo::bar` -> `src/foo/bar.rs`). `GraphBuilder` (in `resolvers.rs`) owns one resolver per `Language`, builds each resolver's module map first, then walks every `FileNode`'s imports/external references to produce `GraphNode`s (`FileNode` + resolved edges as `Vec<PathBuf>`). Only local imports become edges; external/library imports are currently skipped.
 
 4. **Analysis** (`src/analysis.rs`): `GraphAnalysis` computes graph-theoretic metrics on a `petgraph::Graph<(), ()>` built from the resolved nodes/edges — strongly connected components and Brandes' betweenness centrality. This feeds node sizing (larger nodes sit on more shortest paths) in both the GUI and exports. `src/analysis/community.rs` adds Louvain community detection and Newman–Girvan modularity over the undirected view of the graph (import A->B couples A and B; reciprocal/parallel imports sum, self-imports are ignored). Louvain visits nodes in index order, so its partitions are deterministic. The GUI reports modularity for both the Louvain partition and the "one community per parent directory" partition (`partition_by_parent_dir`, where a Rust-style `foo.rs` joins its sibling `foo/` directory), comparing the declared folder layout against the real coupling.
 

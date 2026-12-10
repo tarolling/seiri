@@ -15,7 +15,7 @@ seiri is a platform-agnostic project visualization tool. Point it at a codebase 
 
 ## Supported languages
 
-Rust, Python, TypeScript, and C++. See [Supported Languages](user-guide/languages.md) for the file extensions and how imports are resolved for each.
+Rust, Python, TypeScript, C++, and Java. See [Supported Languages](user-guide/languages.md) for the file extensions and how imports are resolved for each.
 
 ## Quick start
 
