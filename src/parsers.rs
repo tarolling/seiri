@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use tree_sitter::{Node, TreeCursor};
 
 pub mod cpp;
+pub mod java;
 pub mod python;
 pub mod rust;
 pub mod typescript;
@@ -70,6 +71,7 @@ pub fn parse_file(path: &Path, language: Language) -> Option<FileNode> {
         Language::Rust => rust::parse_rust_file(path),
         Language::TypeScript => typescript::parse_typescript_file(path),
         Language::Cpp => cpp::parse_cpp_file(path),
+        Language::Java => java::parse_java_file(path),
     }
 }
 
@@ -152,7 +154,7 @@ mod tests {
     /// Builds a small project with one file per supported language, each with a
     /// dependency worth resolving.
     fn write_project(dir: &Path) -> HashMap<PathBuf, Language> {
-        let files: [(&str, Language, &str); 5] = [
+        let files: [(&str, Language, &str); 6] = [
             (
                 "alpha.rs",
                 Language::Rust,
@@ -177,6 +179,11 @@ mod tests {
                 "epsilon.cpp",
                 Language::Cpp,
                 "#include <vector>\nint epsilon() { return 0; }\n",
+            ),
+            (
+                "Zeta.java",
+                Language::Java,
+                "import java.util.List;\nclass Zeta { int zeta() { return 0; } }\n",
             ),
         ];
 

@@ -9,6 +9,7 @@ pub enum Language {
     Rust,
     TypeScript,
     Cpp,
+    Java,
 }
 
 impl Language {
@@ -20,6 +21,7 @@ impl Language {
             Language::Rust => &["rs"],
             Language::TypeScript => &["ts"],
             Language::Cpp => &["cpp", "cc", "cxx", "c++", "h", "hpp", "hxx", "h++"],
+            Language::Java => &["java"],
         }
     }
 
@@ -32,6 +34,7 @@ impl Language {
                 Language::Rust,
                 Language::TypeScript,
                 Language::Cpp,
+                Language::Java,
             ] {
                 for extension in lang.extensions() {
                     map.insert(*extension, *lang);
@@ -52,6 +55,7 @@ impl Language {
             Language::Rust => "Rust",
             Language::TypeScript => "TypeScript",
             Language::Cpp => "C++",
+            Language::Java => "Java",
         }
     }
 
@@ -63,6 +67,7 @@ impl Language {
             Language::Rust => "#DEA584",
             Language::TypeScript => "#007ACC",
             Language::Cpp => "#00599C",
+            Language::Java => "#B07219",
         }
     }
 
@@ -78,6 +83,9 @@ impl Language {
                 Color::from_rgba(0.0, 122.0 / 255.0, 204.0 / 255.0, 1.0).unwrap()
             }
             Language::Cpp => Color::from_rgba(0.0, 89.0 / 255.0, 156.0 / 255.0, 1.0).unwrap(),
+            Language::Java => {
+                Color::from_rgba(176.0 / 255.0, 114.0 / 255.0, 25.0 / 255.0, 1.0).unwrap()
+            }
         }
     }
 }
@@ -232,5 +240,35 @@ impl GraphNode {
             // Increase size by up to 40% based on betweenness centrality
             base_size * (1.0 + betweenness_score as f32 * 0.4)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn java_files_are_detected_by_extension() {
+        assert_eq!(Language::from_file("Main.java"), Some(Language::Java));
+        assert_eq!(
+            Language::from_file("src/com/example/App.java"),
+            Some(Language::Java)
+        );
+        assert_eq!(Language::Java.to_string(), "Java");
+    }
+
+    #[test]
+    fn java_hex_and_rgba_colors_agree() {
+        assert_eq!(Language::Java.color(), "#B07219");
+        let rgba = Language::Java.color_rgba();
+        let to_byte = |channel: f32| (channel * 255.0).round() as u8;
+        assert_eq!(
+            (
+                to_byte(rgba.red()),
+                to_byte(rgba.green()),
+                to_byte(rgba.blue())
+            ),
+            (0xB0, 0x72, 0x19)
+        );
     }
 }
