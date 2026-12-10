@@ -1,5 +1,6 @@
 use crate::core::defs::{FileNode, GraphNode, Import, Language};
 use crate::core::resolvers::cpp::CppResolver;
+use crate::core::resolvers::java::JavaResolver;
 use crate::core::resolvers::python::PythonResolver;
 use crate::core::resolvers::rust::RustResolver;
 use crate::core::resolvers::typescript::TypeScriptResolver;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 // Per-language resolvers are implementation details of `GraphBuilder`, which is
 // the only thing that drives them.
 pub(crate) mod cpp;
+pub(crate) mod java;
 pub(crate) mod python;
 pub(crate) mod rust;
 pub(crate) mod typescript;
@@ -65,6 +67,7 @@ impl GraphBuilder {
         resolvers.insert(Language::Rust, Box::new(RustResolver::new()));
         resolvers.insert(Language::TypeScript, Box::new(TypeScriptResolver::new()));
         resolvers.insert(Language::Cpp, Box::new(CppResolver::new()));
+        resolvers.insert(Language::Java, Box::new(JavaResolver::new()));
         Self { resolvers }
     }
 
