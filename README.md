@@ -86,11 +86,13 @@ Run `seiri` in a project to open it in the GUI, or point it at another project w
 ```sh
 seiri [--path <path>] [-v|--verbose] [--no-gitignore]
 seiri export <file> [--path <path>] [-f|--force]
+seiri check --baseline <file.json> [--path <path>] [--fail-on-new-cycles]
 seiri update
 ```
 
 * `--path <path>` - File or directory to analyze (default: the current directory)
-* `export <file>` - Export the graph to an image instead of opening the GUI; the extension picks `SVG`, `PNG`, or `JPEG`
+* `export <file>` - Export the graph instead of opening the GUI; the extension picks `SVG`, `PNG`, `JPEG`, or a `JSON` report of the graph and its metrics
+* `check --baseline <file.json>` - Compare the graph with a saved JSON report and list new imports, cycles, and modularity changes; `--fail-on-new-cycles`, `--max-modularity-drop <x>`, and `--max-directory-modularity-drop <x>` make it exit non-zero for CI
 * `update` - Update the binary to the latest GitHub release
 * `-v`/`--verbose` - Show detailed logging about file detection and parsing
 * `--no-gitignore` - Do not respect `.gitignore` file if present

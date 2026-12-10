@@ -1,9 +1,10 @@
 # Command-Line Usage
 
 ```text
-seiri [OPTIONS]                      Open the GUI
-seiri export <FILE> [OPTIONS]        Export the graph to an image
-seiri update [OPTIONS]               Update to the latest release
+seiri [OPTIONS]                          Open the GUI
+seiri export <FILE> [OPTIONS]            Export the graph to an image or JSON
+seiri check --baseline <FILE> [OPTIONS]  Compare the graph with a baseline
+seiri update [OPTIONS]                   Update to the latest release
 ```
 
 With no subcommand, seiri opens the [interactive GUI](gui.md) on the current directory, or on the path given with `--path`.
@@ -13,7 +14,8 @@ With no subcommand, seiri opens the [interactive GUI](gui.md) on the current dir
 | Command | Description |
 | --- | --- |
 | *(none)* | Open the [interactive GUI](gui.md). |
-| `export <FILE>` | [Export the graph to an image](exports.md). The extension of `FILE` (`.svg`, `.png`, `.jpg`, or `.jpeg`) picks the format. `FILE` cannot contain path separators: exports are written to the current directory. |
+| `export <FILE>` | [Export the graph](exports.md). The extension of `FILE` (`.svg`, `.png`, `.jpg`, `.jpeg`, or `.json`) picks the format. `FILE` cannot contain path separators: exports are written to the current directory. |
+| `check --baseline <FILE>` | [Compare the graph with a baseline JSON report](check.md), optionally failing when it gains cycles or loses modularity. |
 | `update` | Update the binary to the latest GitHub release. |
 
 ## Options
@@ -51,6 +53,12 @@ seiri --path ~/src/my-project
 # Export to an image
 seiri export graph.svg --path ~/src/my-project
 seiri export graph.png --path ~/src/my-project --force
+
+# Export the graph and its metrics as JSON
+seiri export graph.json --path ~/src/my-project
+
+# Fail if the graph gained an import cycle since a saved report
+seiri check --baseline graph.json --path ~/src/my-project --fail-on-new-cycles
 
 # Update
 seiri update

@@ -1,2 +1,4 @@
 # Shell scripts must keep LF endings to run on Linux, macOS and WSL.
 *.sh text eol=lf
+# Fixtures are compared byte for byte, so keep their line endings fixed.
+tests/fixtures/** text eol=lf

@@ -2,9 +2,11 @@ use clap::{Args, Parser, Subcommand, crate_version};
 use indicatif::{ProgressBar, ProgressStyle};
 use seiri_cli::core::defs::{GraphNode, Language};
 use seiri_cli::core::resolvers::GraphBuilder;
+use seiri_cli::diff::{self, CheckRules};
 use seiri_cli::discovery::{detect_project_languages, walk_directory};
 use seiri_cli::export::{self, ExportFormat};
 use seiri_cli::parsers;
+use seiri_cli::report::GraphReport;
 use seiri_cli::update;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
@@ -19,6 +21,9 @@ Examples:
   seiri                                 Open the GUI on the current directory
   seiri --path ~/src/my-project         Open the GUI on another project
   seiri export graph.svg --path .       Export the graph to an image
+  seiri export graph.json --path .      Export the graph and its metrics as JSON
+  seiri check --baseline graph.json --fail-on-new-cycles
+                                        Fail if the graph gained an import cycle
   seiri update                          Update to the latest release";
 
 #[derive(Parser)]
@@ -50,8 +55,10 @@ struct GlobalArgs {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Export the graph to an image file
+    /// Export the graph to an image or a JSON report
     Export(ExportArgs),
+    /// Compare the graph with a baseline JSON report, failing on broken rules
+    Check(CheckArgs),
     /// Update the binary to the latest GitHub release
     Update,
 }
@@ -59,11 +66,48 @@ enum Command {
 #[derive(Args)]
 struct ExportArgs {
     /// File to write; its extension picks the format
-    #[arg(value_name = "*.png | *.svg | *.jpg | *.jpeg")]
+    #[arg(value_name = "*.png | *.svg | *.jpg | *.jpeg | *.json")]
     output: String,
     /// Overwrite the output file without prompting if it already exists
     #[arg(short, long)]
     force: bool,
+}
+
+#[derive(Args)]
+struct CheckArgs {
+    /// JSON report to compare against, written by `seiri export <FILE>.json`
+    #[arg(long, value_name = "FILE")]
+    baseline: PathBuf,
+    /// Fail when the graph has an import cycle the baseline did not
+    #[arg(long)]
+    fail_on_new_cycles: bool,
+    /// Fail when Louvain modularity drops by more than this
+    #[arg(long, value_name = "AMOUNT", value_parser = non_negative)]
+    max_modularity_drop: Option<f64>,
+    /// Fail when directory modularity drops by more than this
+    #[arg(long, value_name = "AMOUNT", value_parser = non_negative)]
+    max_directory_modularity_drop: Option<f64>,
+    /// List files whose betweenness rose by at least this much
+    #[arg(long, value_name = "AMOUNT", value_parser = non_negative, default_value_t = 0.1)]
+    betweenness_threshold: f64,
+}
+
+impl CheckArgs {
+    fn rules(&self) -> CheckRules {
+        CheckRules {
+            fail_on_new_cycles: self.fail_on_new_cycles,
+            max_modularity_drop: self.max_modularity_drop,
+            max_directory_modularity_drop: self.max_directory_modularity_drop,
+        }
+    }
+}
+
+/// Parses a finite number of 0 or more.
+fn non_negative(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(number) if number.is_finite() && number >= 0.0 => Ok(number),
+        _ => Err(format!("expected a number of 0 or more, got `{value}`")),
+    }
 }
 
 impl Cli {
@@ -88,6 +132,15 @@ impl Cli {
             ExportFormat::from_path(Path::new(name))?;
         }
 
+        if let Some(Command::Check(check)) = &self.command
+            && !check.baseline.exists()
+        {
+            return Err(format!(
+                "The baseline report does not exist: {}",
+                check.baseline.display()
+            ));
+        }
+
         Ok(())
     }
 }
@@ -97,6 +150,23 @@ struct ProjectGraph {
     root: PathBuf,
     graph_nodes: Vec<GraphNode>,
     detected_languages: HashSet<Language>,
+}
+
+/// How a successful run ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Success,
+    /// `seiri check` found a broken rule.
+    ChecksFailed,
+}
+
+/// Exit code for an error. `check` uses 2, so CI can tell errors from broken rules (1).
+fn error_exit_code(command: &Option<Command>) -> i32 {
+    if matches!(command, Some(Command::Check(_))) {
+        2
+    } else {
+        1
+    }
 }
 
 const OLD_SYNTAX_HINT: &str = "\
@@ -122,27 +192,31 @@ fn parse_args() -> Cli {
 
 fn main() {
     let args = parse_args();
+    let error_code = error_exit_code(&args.command);
 
     if let Err(msg) = args.validate() {
         eprintln!("Error: {msg}");
-        std::process::exit(1);
+        std::process::exit(error_code);
     }
 
     let verbose = args.global.verbose;
     let already_updating = matches!(args.command, Some(Command::Update));
 
     match run(args) {
-        Ok(_) => {
-            if verbose {
+        Ok(outcome) => {
+            if verbose && outcome == Outcome::Success {
                 println!("Operation completed successfully.");
             }
             if !already_updating {
                 update::notify_if_update_available();
             }
+            if outcome == Outcome::ChecksFailed {
+                std::process::exit(1);
+            }
         }
         Err(msg) => {
             eprintln!("Error: {msg}");
-            std::process::exit(1);
+            std::process::exit(error_code);
         }
     }
 }
@@ -221,7 +295,7 @@ fn unparsed_files_warning(failed: &[PathBuf], verbose: bool) -> Option<String> {
     Some(warning)
 }
 
-fn run(args: Cli) -> Result<(), String> {
+fn run(args: Cli) -> Result<Outcome, String> {
     let Cli {
         command,
         global,
@@ -230,17 +304,49 @@ fn run(args: Cli) -> Result<(), String> {
 
     if version {
         println!("{}", version_string());
-        return Ok(());
+        return Ok(Outcome::Success);
     }
 
     match command {
-        Some(Command::Update) => update::run_self_update(global.verbose),
+        Some(Command::Update) => update::run_self_update(global.verbose)?,
         Some(Command::Export(ExportArgs { output, force })) => {
             let project = build_project_graph(&global)?;
-            export_project(&project, Path::new(&output), force, global.verbose)
+            export_project(&project, Path::new(&output), force, global.verbose)?;
         }
-        None => launch_gui(build_project_graph(&global)?),
+        Some(Command::Check(check)) => return check_project(&global, &check),
+        None => launch_gui(build_project_graph(&global)?)?,
     }
+    Ok(Outcome::Success)
+}
+
+/// Compares the project's graph with the baseline report and prints the differences.
+fn check_project(global: &GlobalArgs, check: &CheckArgs) -> Result<Outcome, String> {
+    let baseline = read_baseline(&check.baseline)?;
+    let project = build_project_graph(global)?;
+    let current = GraphReport::build(&project.graph_nodes, &project.root);
+
+    let changes = diff::diff(&baseline, &current, check.betweenness_threshold);
+    print!("{changes}");
+
+    let rules = check.rules();
+    let violations = rules.evaluate(&changes);
+    if !violations.is_empty() {
+        println!("\nCheck failed:");
+        for violation in &violations {
+            println!("  {violation}");
+        }
+        return Ok(Outcome::ChecksFailed);
+    }
+    if rules != CheckRules::default() {
+        println!("\nAll checks passed.");
+    }
+    Ok(Outcome::Success)
+}
+
+fn read_baseline(path: &Path) -> Result<GraphReport, String> {
+    let json = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read baseline {}: {e}", path.display()))?;
+    GraphReport::from_json(&json).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Discovers, parses, and resolves the project selected by `global`.
@@ -311,6 +417,7 @@ fn export_project(
     export::export_graph(
         format,
         &project.graph_nodes,
+        &project.root,
         output,
         project.detected_languages.clone(),
     )
@@ -386,6 +493,7 @@ mod tests {
     use seiri_cli::core::defs::FileNode;
     use seiri_cli::layout::{self, Layout};
     use seiri_cli::parsers::cpp::parse_cpp_file;
+    use seiri_cli::report::GraphReport;
     use std::fs;
     use std::fs::File;
     use std::io::Cursor;
@@ -517,6 +625,139 @@ mod tests {
         parse_error(&["--update"]);
     }
 
+    fn check_args(args: &[&str]) -> CheckArgs {
+        match parse(args).command {
+            Some(Command::Check(check)) => check,
+            _ => panic!("expected the check subcommand"),
+        }
+    }
+
+    #[test]
+    fn check_takes_a_baseline_and_failure_rules() {
+        let check = check_args(&[
+            "check",
+            "--baseline",
+            "base.json",
+            "--fail-on-new-cycles",
+            "--max-modularity-drop",
+            "0.05",
+            "--max-directory-modularity-drop",
+            "0.1",
+            "--betweenness-threshold",
+            "0.2",
+        ]);
+
+        assert_eq!(check.baseline, PathBuf::from("base.json"));
+        assert_eq!(check.betweenness_threshold, 0.2);
+        assert_eq!(
+            check.rules(),
+            CheckRules {
+                fail_on_new_cycles: true,
+                max_modularity_drop: Some(0.05),
+                max_directory_modularity_drop: Some(0.1),
+            }
+        );
+    }
+
+    #[test]
+    fn check_rules_are_off_by_default() {
+        let check = check_args(&["check", "--baseline", "base.json"]);
+
+        assert_eq!(check.rules(), CheckRules::default());
+        assert_eq!(check.betweenness_threshold, 0.1);
+    }
+
+    #[test]
+    fn check_requires_a_baseline() {
+        parse_error(&["check"]);
+    }
+
+    #[test]
+    fn check_limits_must_be_non_negative_numbers() {
+        for value in ["-0.1", "abc", "NaN", "inf"] {
+            let flag = format!("--max-modularity-drop={value}");
+            parse_error(&["check", "--baseline", "b.json", &flag]);
+            let flag = format!("--betweenness-threshold={value}");
+            parse_error(&["check", "--baseline", "b.json", &flag]);
+        }
+    }
+
+    #[test]
+    fn validate_rejects_a_missing_baseline() {
+        let temp_dir = TempDir::new().unwrap();
+        let missing = temp_dir.path().join("missing.json");
+
+        let error = parse(&["check", "--baseline", path_arg(&missing)])
+            .validate()
+            .unwrap_err();
+        assert!(error.contains("does not exist"), "{error}");
+    }
+
+    #[test]
+    fn check_errors_exit_with_a_different_code_than_failed_rules() {
+        let check = parse(&["check", "--baseline", "b.json"]).command;
+        assert_eq!(error_exit_code(&check), 2);
+        assert_eq!(error_exit_code(&parse(&["export", "out.svg"]).command), 1);
+        assert_eq!(error_exit_code(&None), 1);
+    }
+
+    #[test]
+    fn check_fails_on_a_new_cycle_only_when_asked_to() {
+        let temp_dir = TempDir::new().unwrap();
+        let project_dir = temp_dir.path().join("project");
+        fs::create_dir(&project_dir).unwrap();
+        fs::write(project_dir.join("a.py"), "import b\n").unwrap();
+        fs::write(project_dir.join("b.py"), "def f():\n    return 1\n").unwrap();
+
+        let baseline = temp_dir.path().join("baseline.json");
+        let global = parse(&["--path", path_arg(&project_dir)]).global;
+        export_project(
+            &build_project_graph(&global).unwrap(),
+            &baseline,
+            false,
+            false,
+        )
+        .unwrap();
+
+        let check = |extra: &[&str]| {
+            let mut argv = vec![
+                "check",
+                "--baseline",
+                path_arg(&baseline),
+                "--path",
+                path_arg(&project_dir),
+            ];
+            argv.extend_from_slice(extra);
+            run(parse(&argv)).unwrap()
+        };
+
+        assert_eq!(check(&["--fail-on-new-cycles"]), Outcome::Success);
+
+        fs::write(project_dir.join("b.py"), "import a\n").unwrap();
+
+        assert_eq!(check(&[]), Outcome::Success);
+        assert_eq!(check(&["--fail-on-new-cycles"]), Outcome::ChecksFailed);
+    }
+
+    #[test]
+    fn check_reports_an_unreadable_baseline() {
+        let temp_dir = TempDir::new().unwrap();
+        let baseline = temp_dir.path().join("baseline.json");
+        fs::write(&baseline, "not json").unwrap();
+        fs::write(temp_dir.path().join("a.py"), "").unwrap();
+
+        let error = run(parse(&[
+            "check",
+            "--baseline",
+            path_arg(&baseline),
+            "--path",
+            path_arg(temp_dir.path()),
+        ]))
+        .unwrap_err();
+
+        assert!(error.contains("Invalid graph report"), "{error}");
+    }
+
     #[test]
     fn version_flag_still_parses() {
         assert!(parse(&["--version"]).version);
@@ -593,6 +834,11 @@ mod tests {
         let jpeg = temp_dir.path().join("graph.jpeg");
         export_project(&project, Path::new(&jpeg), false, false).unwrap();
         assert_eq!(&fs::read(&jpeg).unwrap()[0..2], &[0xFF, 0xD8]);
+        let json = temp_dir.path().join("graph.json");
+        export_project(&project, &json, false, false).unwrap();
+        let report = GraphReport::from_json(&fs::read_to_string(&json).unwrap()).unwrap();
+        let paths: Vec<&str> = report.nodes.iter().map(|node| node.path.as_str()).collect();
+        assert_eq!(paths, ["a.py", "b.py"]);
     }
 
     #[test]

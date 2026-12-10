@@ -12,6 +12,8 @@ flowchart LR
     graph --> analysis["Analysis"]
     graph --> layout["Layout"]
     analysis --> gui["GUI"]
+    analysis --> report["JSON report"]
+    report --> diff["check (diff)"]
     layout --> gui
     graph --> export["SVG / PNG / JPEG export"]
 ```
@@ -49,7 +51,9 @@ The `Layout` trait maps a graph to 2D positions. `LayoutType` selects one of the
 ### 6. Output
 
 - **GUI** (`src/gui.rs`, `src/gui/`): an `eframe`/`egui` app, `SeiriGraph`, laid out as a code-editor workbench. Supporting modules handle the camera (`camera.rs`), canvas geometry (`hit_test.rs`, `culling.rs`), the Explorer's file tree model (`explorer.rs`), palettes, style, and fonts (`theme.rs`), and painter-drawn widgets (`widgets.rs`). `SeiriGraph::show(ui)` renders the whole workbench, so `egui_kittest` UI tests drive it headlessly. Draw icon glyphs with `theme::icon_font`, never a text font: Inter defines glyphs at some of Phosphor's private-use codepoints.
-- **Export** (`src/export.rs`): renders the graph to SVG with the `svg` crate, or to PNG and JPEG with `tiny-skia`, without a windowing system.
+- **Export** (`src/export.rs`): renders the graph to SVG with the `svg` crate, or to PNG and JPEG with `tiny-skia`, without a windowing system. `ExportFormat::from_path` picks the format from the output file's extension.
+- **Report** (`src/report.rs`): `GraphReport` is the serializable summary written by `.json` exports: each file's language, LOC, betweenness, and Louvain community, the edges, the cycles, and both modularity values. Paths are relative to the project root with `/` separators, lists are sorted, and metrics are rounded to six decimals, so a report is byte-for-byte stable across runs and platforms. `tests/json_export.rs` checks it against a golden file (`SEIRI_UPDATE_GOLDEN=1` rewrites it).
+- **Diff** (`src/diff.rs`): pure comparison of two `GraphReport`s for `seiri check`. `diff` lists added and removed files and imports, new cycles (current cycles not contained in any baseline cycle), modularity changes, and betweenness rises; `CheckRules::evaluate` turns that into `Violation`s. It does no I/O and no analysis of its own: `main.rs` reads the baseline file and builds the current report.
 
 `main.rs`'s `run()` wires these together from the parsed command-line arguments.
 

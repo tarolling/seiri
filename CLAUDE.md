@@ -29,7 +29,8 @@ cargo build --release
 
 # Run
 cargo run -- [--path <path>] [-v|--verbose] [--no-gitignore]   # GUI
-cargo run -- export <file> [--path <path>] [-f|--force]          # image export
+cargo run -- export <file> [--path <path>] [-f|--force]          # image or .json export
+cargo run -- check --baseline <file.json> [--path <path>] [--fail-on-new-cycles]
 
 # Lint / format (CI enforces both, with -D warnings on clippy)
 cargo fmt --all -- --check
@@ -89,9 +90,10 @@ Everything except the CLI entry point lives in the `seiri-cli` library (`src/lib
 
 6. **Output**: either
    - `src/gui.rs` — an interactive `eframe`/`egui` app (`SeiriGraph`) laid out as a VS Code–style workbench: activity bar, side bar (Explorer / Analysis), editor tab bar, graph canvas, details panel, and status bar. Supporting modules in `src/gui/`: `camera.rs` (pan/zoom), `hit_test.rs`/`culling.rs` (canvas geometry), `explorer.rs` (the pure `FileTree` model behind the Explorer, with compact folders and filtering), `theme.rs` (Dark/Light Modern `Palette`s, the egui `Style` built from them, and font setup: Inter, JetBrains Mono, and Phosphor icons from `assets/fonts` and `egui-phosphor`), and `widgets.rs` (painter-drawn workbench widgets). Draw icon glyphs with `theme::icon_font`, never a text font: Inter defines glyphs at some of Phosphor's private-use codepoints. `SeiriGraph::show(ui)` renders the whole workbench, so `egui_kittest` UI tests drive it headlessly, or
-   - `src/export.rs` — renders the same graph data to a static SVG (via the `svg` crate) or PNG (via `tiny-skia`, with `fontdue`/`font-kit` for text rendering) without needing a windowing system.
+   - `src/export.rs` — renders the same graph data to a static SVG (via the `svg` crate) or PNG/JPEG (via `tiny-skia`, with `fontdue`/`font-kit` for text rendering) without needing a windowing system, or writes a `.json` `GraphReport` (`src/report.rs`): per-file LOC/betweenness/community, edges, cycles, and both modularity values. Reports are deterministic (relative `/` paths, sorted lists, metrics rounded to 6 decimals); `tests/json_export.rs` compares one against `tests/fixtures/small_project.expected.json`, and `SEIRI_UPDATE_GOLDEN=1 cargo test --test json_export` regenerates it after an intended change.
+`seiri check --baseline <report.json>` builds the current `GraphReport` and compares it with `src/diff.rs`, which is pure (no I/O, no analysis): `diff` finds added/removed files and imports, new cycles (current cycles not contained in any baseline cycle, so a grown cycle is new), modularity changes, and betweenness rises; `CheckRules::evaluate` returns the broken rules. All rules are off by default. `check` exits 1 on a broken rule and 2 on an error (other commands exit 1 on errors).
 
-`main.rs`'s `run()` wires all of the above together based on CLI args (via `clap`): with no subcommand it opens the GUI on `--path` (default: the current directory); `export <file>` picks the format from the extension via `export::ExportFormat`; `update` self-updates. `--path`, `-v`, and `--no-gitignore` are global flags.
+`main.rs`'s `run()` wires all of the above together based on CLI args (via `clap`): with no subcommand it opens the GUI on `--path` (default: the current directory); `export <file>` picks the format from the extension via `export::ExportFormat`; `check --baseline <file>` diffs against a saved report; `update` self-updates. `--path`, `-v`, and `--no-gitignore` are global flags.
 
 ### Key data types (`src/core/defs.rs`)
 
