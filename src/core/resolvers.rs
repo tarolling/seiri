@@ -34,6 +34,11 @@ pub trait LanguageResolver {
     /// Resolve an import path to a file path for this language.
     fn resolve_import(&self, import_path: &str, from_file: &Path) -> Option<PathBuf>;
 
+    /// Whether `import` refers to code in the project. Defaults to the parser's classification.
+    fn is_local(&self, import: &Import, _from_file: &Path) -> bool {
+        import.is_local()
+    }
+
     /// Get additional edges from external references.
     fn resolve_external_references(
         &self,
