@@ -48,29 +48,10 @@ impl PythonKinds {
 /// Resolved once per process: looking ids up walks the grammar's symbol tables.
 static KINDS: LazyLock<PythonKinds> = LazyLock::new(PythonKinds::new);
 
-/// Determine if an import is local. In Python, local imports are typically relative (starting with .) or
-/// match the project's package structure.
-fn is_local_import(import_path: &str, file_path: &Path) -> bool {
-    if import_path.starts_with('.') {
-        return true;
-    }
-
-    // Check if the import matches the current directory structure
-    if let Some(parent) = file_path.parent() {
-        let parts: Vec<_> = import_path.split('.').collect();
-        let mut current_dir = parent.to_path_buf();
-
-        for part in parts {
-            current_dir.push(part);
-            if current_dir.with_extension("py").exists() || current_dir.join("__init__.py").exists()
-            {
-                return true;
-            }
-            current_dir.pop();
-        }
-    }
-
-    false
+/// Whether an import is local by its syntax alone: relative imports are.
+/// The resolver decides whether an absolute import is local.
+fn is_local_import(import_path: &str) -> bool {
+    import_path.starts_with('.')
 }
 
 /// Recursively extract the callee/attribute path of a `call` or `attribute` node, stripping
@@ -218,7 +199,7 @@ pub fn parse_python_file<P: AsRef<Path>>(path: P) -> Option<FileNode> {
                 // Handle both "import foo" and "from foo import bar"
                 let import_paths = extract_import_path(node, &code, kinds);
                 for import_path in import_paths {
-                    let is_local = is_local_import(&import_path, path.as_ref());
+                    let is_local = is_local_import(&import_path);
                     imports.insert(Import::new(import_path, is_local));
                 }
             }
@@ -338,10 +319,10 @@ from ..parent_module import another_thing
     }
 
     #[test]
-    fn test_local_imports() {
+    fn only_relative_imports_are_local_before_resolution() {
         let temp_dir = TempDir::new().unwrap();
 
-        // Create a local module
+        // A local package on disk: classifying absolute imports is the resolver's job
         std::fs::create_dir(temp_dir.path().join("mypackage")).unwrap();
         create_test_file(&temp_dir, "mypackage/__init__.py", "");
         create_test_file(&temp_dir, "mypackage/module.py", "");
@@ -367,8 +348,8 @@ import sys
             .map(|i| i.path())
             .collect();
 
-        assert!(local_imports.contains(&"mypackage.module"));
-        assert!(local_imports.contains(&".relative_module"));
+        assert_eq!(local_imports, [".relative_module"]);
+        assert!(external_imports.contains(&"mypackage.module"));
         assert!(external_imports.contains(&"sys"));
     }
 

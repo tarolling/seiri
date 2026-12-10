@@ -143,6 +143,12 @@ impl FileNode {
         }
     }
 
+    /// Replaces the file's imports.
+    pub fn with_imports(mut self, imports: HashSet<Import>) -> Self {
+        self.imports = imports;
+        self
+    }
+
     #[inline(always)]
     pub fn file(&self) -> &PathBuf {
         &self.file
