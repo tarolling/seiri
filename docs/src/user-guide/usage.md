@@ -66,7 +66,8 @@ seiri update
 
 ## Behavior notes
 
-- seiri walks the project directory and respects `.gitignore` unless `--no-gitignore` is passed.
+- seiri walks the project directory and respects `.gitignore` unless `--no-gitignore` is passed. It skips vendored dependency directories (`node_modules`, `vendor`, `third_party`, and similar) unless `--include-vendored` is passed.
+- Parse results are cached per project, so files whose size and modification time are unchanged are not parsed again on the next run. The cache lives in `$SEIRI_CACHE_DIR`, else `$XDG_CACHE_HOME/seiri`, else `$HOME/.cache/seiri`, else `%LOCALAPPDATA%\seiri` on Windows; when none of those variables is set, nothing is cached. Entries for files the scan no longer finds are dropped. Pass `--no-cache` to parse everything.
 - Files are grouped by extension; see [Supported Languages](languages.md). If no supported files are found, seiri exits with an error.
 - Large projects show a progress bar while parsing.
 - Files that cannot be read or parsed are left out of the graph, and seiri prints a warning listing them (the first five, or all of them with `--verbose`).

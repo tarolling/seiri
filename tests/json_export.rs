@@ -3,7 +3,7 @@
 //! Set `SEIRI_UPDATE_GOLDEN=1` to rewrite the expected file after an intended change.
 
 use seiri_cli::core::resolvers::GraphBuilder;
-use seiri_cli::discovery::{detect_project_languages, walk_directory};
+use seiri_cli::discovery::{WalkOptions, detect_project_languages, walk_directory};
 use seiri_cli::parsers::parse_all_parallel;
 use seiri_cli::report::GraphReport;
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ fn fixtures() -> PathBuf {
 fn report_json(project: &Path) -> String {
     let root = dunce::canonicalize(project).unwrap();
     let mut language_files = HashMap::new();
-    let files = walk_directory(&root, false);
+    let files = walk_directory(&root, WalkOptions::new());
     detect_project_languages(&files, &mut language_files).expect("fixture has supported files");
 
     let outcome = parse_all_parallel(&language_files, || {});

@@ -3,7 +3,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use seiri_cli::core::defs::{GraphNode, Language};
 use seiri_cli::core::resolvers::GraphBuilder;
 use seiri_cli::diff::{self, CheckRules};
-use seiri_cli::discovery::{detect_project_languages, walk_directory};
+use seiri_cli::discovery::{WalkOptions, detect_project_languages, walk_directory_reporting};
 use seiri_cli::export::{self, ExportFormat};
 use seiri_cli::parsers;
 use seiri_cli::report::GraphReport;
@@ -51,6 +51,12 @@ struct GlobalArgs {
     /// Ignore .gitignore files
     #[arg(long, global = true)]
     no_gitignore: bool,
+    /// Include vendored dependencies, such as node_modules and third-party sources
+    #[arg(long, global = true)]
+    include_vendored: bool,
+    /// Parse every file from scratch instead of reusing unchanged results from the cache
+    #[arg(long, global = true)]
+    no_cache: bool,
 }
 
 #[derive(Subcommand)]
@@ -222,10 +228,15 @@ fn main() {
 }
 
 /// Parses every detected file in parallel, warning about the files it could not parse.
+///
+/// A `cache` lets unchanged files skip parsing entirely; without one, every
+/// file is parsed from scratch. The cache is handed back so a caller can see
+/// what it was worth.
 fn parse_project_files(
     language_files: &HashMap<PathBuf, Language>,
+    mut cache: Option<parsers::ParseCache>,
     verbose: bool,
-) -> parsers::ParseOutcome {
+) -> (parsers::ParseOutcome, Option<parsers::ParseCache>) {
     let progress = if !verbose && language_files.len() > PROGRESS_BAR_MIN_FILES {
         let bar = ProgressBar::new(language_files.len() as u64);
         bar.set_style(
@@ -239,8 +250,37 @@ fn parse_project_files(
         ProgressBar::hidden()
     };
 
-    let outcome = parsers::parse_all_parallel(language_files, || progress.inc(1));
+    let outcome = match cache.as_mut() {
+        Some(cache) => {
+            parsers::parse_all_parallel_cached(language_files, cache, || progress.inc(1))
+        }
+        None => parsers::parse_all_parallel(language_files, || progress.inc(1)),
+    };
     progress.finish_with_message("parsing complete");
+
+    // Writing the cache is what makes the next run cheap, so it happens
+    // whether or not anything is being reported. A cache seiri cannot write
+    // is not a failure: the scan worked, and the next run simply parses again.
+    if let Some(cache) = cache.as_mut() {
+        let written = cache.save();
+        if cache.is_dirty() {
+            eprintln!("Note: could not write the parse cache; the next run will parse again");
+        } else if verbose {
+            match &written {
+                Some(path) => println!("Wrote parse cache: {}", path.display()),
+                // Nothing was stale, so the file on disk is already correct.
+                None => println!("Parse cache unchanged: {}", cache.path().display()),
+            }
+        }
+
+        if verbose {
+            println!(
+                "Reused {} of {} parsed files from the cache",
+                cache.hits(),
+                language_files.len()
+            );
+        }
+    }
 
     if let Some(warning) = unparsed_files_warning(outcome.failed(), verbose) {
         eprintln!("{warning}");
@@ -258,7 +298,7 @@ fn parse_project_files(
         }
     }
 
-    outcome
+    (outcome, cache)
 }
 
 /// How many unparsed files are listed when not running verbosely.
@@ -359,11 +399,31 @@ fn build_project_graph(global: &GlobalArgs) -> Result<ProjectGraph, String> {
     }
 
     let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-    let files_to_process = walk_directory(&root, global.no_gitignore);
+    let walk = walk_directory_reporting(
+        &root,
+        WalkOptions {
+            no_gitignore: global.no_gitignore,
+            include_vendored: global.include_vendored,
+        },
+    );
+    if let Some(notice) = skipped_vendored_notice(&walk.skipped_vendored, verbose) {
+        println!("{notice}");
+    }
+    let files_to_process = walk.files;
     let detected_languages = detect_project_languages(&files_to_process, &mut language_files)
         .ok_or_else(|| "No supported language files found in the project".to_string())?;
 
-    let node_map = parse_project_files(&language_files, verbose).into_nodes();
+    // Parse files and collect Nodes, indexed by file path
+    let cache = if global.no_cache {
+        None
+    } else {
+        parsers::ParseCache::load(&root)
+    };
+    if verbose && !global.no_cache && cache.is_none() {
+        println!("No cache directory available; every file will be parsed.");
+    }
+    let (outcome, _cache) = parse_project_files(&language_files, cache, verbose);
+    let node_map = outcome.into_nodes();
 
     let mut graph_builder = GraphBuilder::new();
     let graph_nodes = graph_builder.build_graph_edges(&node_map, &root);
@@ -377,6 +437,28 @@ fn build_project_graph(global: &GlobalArgs) -> Result<ProjectGraph, String> {
         graph_nodes,
         detected_languages,
     })
+}
+
+/// The notice for the vendored directories a walk left out, or `None` when it
+/// skipped none or the run is not verbose.
+///
+/// A first-party folder can carry one of those names, so the skipped ones are
+/// named rather than vanishing from the graph without a word.
+fn skipped_vendored_notice(dirs: &[PathBuf], verbose: bool) -> Option<String> {
+    if !verbose || dirs.is_empty() {
+        return None;
+    }
+
+    let mut notice = format!(
+        "Skipped {} vendored director{} (pass --include-vendored to analyze them):",
+        dirs.len(),
+        if dirs.len() == 1 { "y" } else { "ies" }
+    );
+    for dir in dirs {
+        notice.push_str(&format!("\n  {}", dir.display()));
+    }
+
+    Some(notice)
 }
 
 fn print_resolved_nodes(graph_nodes: &[GraphNode]) {
@@ -491,6 +573,7 @@ fn resolve_project_path(provided: Option<&Path>) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use seiri_cli::core::defs::FileNode;
+    use seiri_cli::discovery::walk_directory;
     use seiri_cli::layout::{self, Layout};
     use seiri_cli::parsers::cpp::parse_cpp_file;
     use seiri_cli::report::GraphReport;
@@ -606,6 +689,24 @@ mod tests {
     }
 
     #[test]
+    fn include_vendored_is_a_global_flag() {
+        assert!(!parse(&[]).global.include_vendored);
+        assert!(parse(&["--include-vendored"]).global.include_vendored);
+        assert!(
+            parse(&["export", "out.svg", "--include-vendored"])
+                .global
+                .include_vendored
+        );
+    }
+
+    #[test]
+    fn no_cache_is_a_global_flag() {
+        assert!(!parse(&[]).global.no_cache);
+        assert!(parse(&["--no-cache"]).global.no_cache);
+        assert!(parse(&["export", "out.svg", "--no-cache"]).global.no_cache);
+    }
+
+    #[test]
     fn force_flag_belongs_to_export() {
         for flag in ["-f", "--force"] {
             let Some(Command::Export(export)) = parse(&["export", "out.svg", flag]).command else {
@@ -710,7 +811,7 @@ mod tests {
         fs::write(project_dir.join("b.py"), "def f():\n    return 1\n").unwrap();
 
         let baseline = temp_dir.path().join("baseline.json");
-        let global = parse(&["--path", path_arg(&project_dir)]).global;
+        let global = parse(&["--path", path_arg(&project_dir), "--no-cache"]).global;
         export_project(
             &build_project_graph(&global).unwrap(),
             &baseline,
@@ -726,6 +827,7 @@ mod tests {
                 path_arg(&baseline),
                 "--path",
                 path_arg(&project_dir),
+                "--no-cache",
             ];
             argv.extend_from_slice(extra);
             run(parse(&argv)).unwrap()
@@ -797,8 +899,9 @@ mod tests {
         let temp_file = temp_dir.path().join("test_file.py");
         File::create(&temp_file).unwrap();
 
-        assert!(run(parse(&["--path", path_arg(&temp_file)])).is_ok());
-        assert!(run(parse(&["--path", path_arg(&temp_file), "-v"])).is_ok());
+        // `--no-cache` keeps the run out of the developer's real cache directory.
+        assert!(run(parse(&["--path", path_arg(&temp_file), "--no-cache"])).is_ok());
+        assert!(run(parse(&["--path", path_arg(&temp_file), "-v", "--no-cache"])).is_ok());
     }
 
     #[test]
@@ -811,7 +914,7 @@ mod tests {
 
     #[test]
     fn run_defaults_to_the_current_directory() {
-        assert!(run(parse(&[])).is_ok());
+        assert!(run(parse(&["--no-cache"])).is_ok());
     }
 
     #[test]
@@ -822,7 +925,7 @@ mod tests {
         fs::write(project_dir.join("a.py"), "import b\n").unwrap();
         fs::write(project_dir.join("b.py"), "def f():\n    return 1\n").unwrap();
 
-        let global = parse(&["--path", path_arg(&project_dir)]).global;
+        let global = parse(&["--path", path_arg(&project_dir), "--no-cache"]).global;
         let project = build_project_graph(&global).unwrap();
         assert!(project.root.is_absolute());
         assert_eq!(project.graph_nodes.len(), 2);
@@ -853,11 +956,18 @@ mod tests {
         fs::write(&python_file, "def main():\n    return 0\n").unwrap();
 
         let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-        let files_to_process = walk_directory(temp_dir.path(), true);
+        let files_to_process = walk_directory(
+            temp_dir.path(),
+            WalkOptions {
+                no_gitignore: true,
+                ..WalkOptions::new()
+            },
+        );
         detect_project_languages(&files_to_process, &mut language_files);
 
-        let parsed = parse_project_files(&language_files, false);
+        let (parsed, cache) = parse_project_files(&language_files, None, false);
 
+        assert!(cache.is_none(), "no cache was asked for");
         assert_eq!(parsed.nodes().len(), language_files.len());
         assert!(parsed.failed().is_empty());
         // LOC is counted as newlines plus one, since the last line may be unterminated.
@@ -872,6 +982,38 @@ mod tests {
         assert_eq!(
             version_string(),
             format!("seiri | version {}", crate_version!())
+        );
+    }
+
+    #[test]
+    fn test_parse_project_files_reuses_the_cache_across_runs() {
+        let temp_dir = TempDir::new().unwrap();
+        let rust_file = temp_dir.path().join("lib.rs");
+        fs::write(&rust_file, "pub fn helper() -> u32 { 42 }\n").unwrap();
+
+        let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
+        let files_to_process = walk_directory(temp_dir.path(), WalkOptions::new());
+        detect_project_languages(&files_to_process, &mut language_files);
+
+        // an explicit directory keeps the test out of the user's real cache
+        let cache_dir = temp_dir.path().join("cache");
+        let first = parsers::ParseCache::load_from(temp_dir.path(), &cache_dir);
+        let (cold, cache) = parse_project_files(&language_files, Some(first), false);
+        assert_eq!(cold.nodes().len(), 1);
+        assert_eq!(
+            cache.expect("cache returned").hits(),
+            0,
+            "a cold run has no hits"
+        );
+
+        let second = parsers::ParseCache::load_from(temp_dir.path(), &cache_dir);
+        let (warm, cache) = parse_project_files(&language_files, Some(second), false);
+        assert_eq!(warm.nodes().len(), 1);
+        assert_eq!(warm.nodes()[&rust_file].loc(), 2);
+        assert_eq!(
+            cache.expect("cache returned").hits(),
+            1,
+            "the file was reused"
         );
     }
 
@@ -902,6 +1044,53 @@ mod tests {
         let verbose = unparsed_files_warning(&failed, true).expect("warning expected");
         assert!(verbose.contains("bad7.rs"));
         assert!(!verbose.contains("more"));
+    }
+
+    #[test]
+    fn a_verbose_run_reports_the_vendored_directories_it_skipped() {
+        let dirs = [
+            PathBuf::from("src/external"),
+            PathBuf::from("site-packages"),
+        ];
+
+        let notice = skipped_vendored_notice(&dirs, true).expect("a verbose run reports them");
+
+        assert!(
+            notice.contains("Skipped 2 vendored directories"),
+            "{notice}"
+        );
+        assert!(notice.contains("\n  src/external"), "{notice}");
+        assert!(notice.contains("\n  site-packages"), "{notice}");
+        assert!(notice.contains("--include-vendored"), "{notice}");
+    }
+
+    #[test]
+    fn a_quiet_run_or_an_empty_walk_needs_no_vendored_notice() {
+        assert!(skipped_vendored_notice(&[PathBuf::from("vendor")], false).is_none());
+        assert!(skipped_vendored_notice(&[], true).is_none());
+    }
+
+    #[test]
+    fn names_one_skipped_directory_in_the_singular() {
+        let notice = skipped_vendored_notice(&[PathBuf::from("vendor")], true).unwrap();
+        assert!(notice.contains("Skipped 1 vendored directory "), "{notice}");
+    }
+
+    #[test]
+    fn walk_and_cache_flags_parse() {
+        let args = parse(&[]).global;
+        assert!(!args.no_gitignore);
+        assert!(!args.include_vendored);
+        assert!(!args.no_cache);
+
+        assert!(parse(&["--no-gitignore"]).global.no_gitignore);
+        assert!(parse(&["--include-vendored"]).global.include_vendored);
+        assert!(parse(&["--no-cache"]).global.no_cache);
+
+        // global flags are accepted after a subcommand too
+        let args = parse(&["export", "graph.svg", "--include-vendored", "--no-cache"]).global;
+        assert!(args.include_vendored);
+        assert!(args.no_cache);
     }
 
     #[test]
@@ -999,7 +1188,13 @@ mod tests {
 
         // Parse all C++ files
         let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-        let files_to_process = walk_directory(temp_dir.path(), true);
+        let files_to_process = walk_directory(
+            temp_dir.path(),
+            WalkOptions {
+                no_gitignore: true,
+                ..WalkOptions::new()
+            },
+        );
         detect_project_languages(&files_to_process, &mut language_files);
 
         // Only process C++ files
@@ -1142,7 +1337,13 @@ mod tests {
 
         // Parse files
         let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-        let files_to_process = walk_directory(temp_dir.path(), true);
+        let files_to_process = walk_directory(
+            temp_dir.path(),
+            WalkOptions {
+                no_gitignore: true,
+                ..WalkOptions::new()
+            },
+        );
         let detected_languages = detect_project_languages(&files_to_process, &mut language_files)
             .expect("Should detect languages");
 
