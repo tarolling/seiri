@@ -811,7 +811,7 @@ mod tests {
         fs::write(project_dir.join("b.py"), "def f():\n    return 1\n").unwrap();
 
         let baseline = temp_dir.path().join("baseline.json");
-        let global = parse(&["--path", path_arg(&project_dir)]).global;
+        let global = parse(&["--path", path_arg(&project_dir), "--no-cache"]).global;
         export_project(
             &build_project_graph(&global).unwrap(),
             &baseline,
@@ -827,6 +827,7 @@ mod tests {
                 path_arg(&baseline),
                 "--path",
                 path_arg(&project_dir),
+                "--no-cache",
             ];
             argv.extend_from_slice(extra);
             run(parse(&argv)).unwrap()
@@ -898,8 +899,9 @@ mod tests {
         let temp_file = temp_dir.path().join("test_file.py");
         File::create(&temp_file).unwrap();
 
-        assert!(run(parse(&["--path", path_arg(&temp_file)])).is_ok());
-        assert!(run(parse(&["--path", path_arg(&temp_file), "-v"])).is_ok());
+        // `--no-cache` keeps the run out of the developer's real cache directory.
+        assert!(run(parse(&["--path", path_arg(&temp_file), "--no-cache"])).is_ok());
+        assert!(run(parse(&["--path", path_arg(&temp_file), "-v", "--no-cache"])).is_ok());
     }
 
     #[test]
@@ -912,7 +914,7 @@ mod tests {
 
     #[test]
     fn run_defaults_to_the_current_directory() {
-        assert!(run(parse(&[])).is_ok());
+        assert!(run(parse(&["--no-cache"])).is_ok());
     }
 
     #[test]
@@ -923,7 +925,7 @@ mod tests {
         fs::write(project_dir.join("a.py"), "import b\n").unwrap();
         fs::write(project_dir.join("b.py"), "def f():\n    return 1\n").unwrap();
 
-        let global = parse(&["--path", path_arg(&project_dir)]).global;
+        let global = parse(&["--path", path_arg(&project_dir), "--no-cache"]).global;
         let project = build_project_graph(&global).unwrap();
         assert!(project.root.is_absolute());
         assert_eq!(project.graph_nodes.len(), 2);
