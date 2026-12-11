@@ -228,6 +228,9 @@ pub struct ParseCache {
     file: PathBuf,
     project_root: PathBuf,
     entries: HashMap<PathBuf, CacheEntry>,
+    /// Every path looked up or recorded since loading, so [`ParseCache::save`]
+    /// can drop entries for files that left the project.
+    seen: HashSet<PathBuf>,
     dirty: bool,
     hits: usize,
 }
@@ -258,6 +261,7 @@ impl ParseCache {
             file,
             project_root: project_root.to_path_buf(),
             entries,
+            seen: HashSet::new(),
             dirty: false,
             hits: 0,
         }
@@ -269,6 +273,7 @@ impl ParseCache {
     /// the caller can remember the parse against the version of the file it
     /// actually parsed.
     pub fn get(&mut self, path: &Path) -> CacheLookup {
+        self.seen.insert(path.to_path_buf());
         let stamp = FileStamp::read(path);
 
         if let Some(entry) = self.entries.get(path) {
@@ -289,6 +294,7 @@ impl ParseCache {
 
     /// Remembers a file parsed from `stamp`, so the next run can skip it.
     pub fn record(&mut self, path: &Path, stamp: FileStamp, node: &FileNode) {
+        self.seen.insert(path.to_path_buf());
         self.entries.insert(
             path.to_path_buf(),
             CacheEntry {
@@ -330,6 +336,7 @@ impl ParseCache {
     /// cache could not be written. A cache seiri cannot write is not an error:
     /// the scan already succeeded, and the next run simply parses again.
     pub fn save(&mut self) -> Option<PathBuf> {
+        self.prune_unseen();
         if !self.dirty {
             return None;
         }
@@ -344,6 +351,18 @@ impl ParseCache {
 
         self.dirty = false;
         Some(self.file.clone())
+    }
+
+    /// Drops entries that no lookup has asked for since loading, so a file that
+    /// was deleted or renamed does not linger until [`MAX_CACHE_BYTES`] is hit.
+    fn prune_unseen(&mut self) {
+        let seen = &self.seen;
+        let entries = &mut self.entries;
+        let before = entries.len();
+        entries.retain(|path, _| seen.contains(path));
+        if entries.len() != before {
+            self.dirty = true;
+        }
     }
 }
 
@@ -706,6 +725,37 @@ mod tests {
         assert!(
             cached(&mut reloaded, &source).is_none(),
             "a parse of older bytes was stored under the newer stamp"
+        );
+    }
+
+    #[test]
+    fn prunes_entries_the_scan_did_not_look_up() {
+        let dir = TempDir::new().unwrap();
+        let kept = write_source(dir.path(), "kept.rs", "pub fn kept() {}\n");
+        let renamed = write_source(dir.path(), "before.rs", "pub fn before() {}\n");
+        let after = dir.path().join("after.rs");
+
+        let mut cache = ParseCache::load_from(dir.path(), dir.path());
+        remember(&mut cache, &kept, &sample_node(&kept));
+        remember(&mut cache, &renamed, &sample_node(&renamed));
+        cache.save();
+
+        fs::rename(&renamed, &after).unwrap();
+
+        // The next scan only looks up the files the walk found.
+        let mut cache = ParseCache::load_from(dir.path(), dir.path());
+        assert!(cached(&mut cache, &kept).is_some());
+        assert!(cached(&mut cache, &after).is_none());
+        assert!(
+            cache.save().is_some(),
+            "a pruned entry is a change worth writing"
+        );
+
+        let after_reload = ParseCache::load_from(dir.path(), dir.path());
+        assert_eq!(
+            after_reload.len(),
+            1,
+            "the renamed file's old entry lingers"
         );
     }
 
