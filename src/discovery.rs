@@ -7,6 +7,7 @@ use ignore::WalkBuilder;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 /// Directories that hold third-party dependencies or sources vendored into the
 /// repository rather than the project's own code. Parsing them is by far the
@@ -85,10 +86,27 @@ pub fn detect_project_languages(
     }
 }
 
+/// What [`walk_directory_reporting`] found: the files it collected and the
+/// vendored directories it skipped.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct WalkResult {
+    /// Every regular file the walk collected.
+    pub files: Vec<PathBuf>,
+    /// The vendored directories the walk pruned, in path order.
+    pub skipped_vendored: Vec<PathBuf>,
+}
+
 /// Collects every regular file under `path`, respecting `.gitignore` and skipping
 /// vendored dependency trees unless `options` says otherwise.
 pub fn walk_directory(path: &Path, options: WalkOptions) -> Vec<PathBuf> {
+    walk_directory_reporting(path, options).files
+}
+
+/// Collects every regular file under `path`, also naming the vendored
+/// directories it skipped so a caller can report them.
+pub fn walk_directory_reporting(path: &Path, options: WalkOptions) -> WalkResult {
     let mut paths = Vec::new();
+    let skipped = Arc::new(Mutex::new(Vec::new()));
 
     let mut builder = WalkBuilder::new(path);
     if options.no_gitignore {
@@ -109,10 +127,15 @@ pub fn walk_directory(path: &Path, options: WalkOptions) -> Vec<PathBuf> {
     // Pruning here keeps the whole vendored subtree out of the walk, so its
     // files are never even stat'ed, let alone parsed.
     if !options.include_vendored {
-        builder.filter_entry(|entry| {
-            !entry
+        let skipped = Arc::clone(&skipped);
+        builder.filter_entry(move |entry| {
+            let vendored = entry
                 .file_type()
-                .is_some_and(|file_type| file_type.is_dir() && is_vendored_dir(entry.file_name()))
+                .is_some_and(|file_type| file_type.is_dir() && is_vendored_dir(entry.file_name()));
+            if vendored {
+                skipped.lock().unwrap().push(entry.path().to_path_buf());
+            }
+            !vendored
         });
     }
 
@@ -129,7 +152,13 @@ pub fn walk_directory(path: &Path, options: WalkOptions) -> Vec<PathBuf> {
         }
     }
 
-    paths
+    let mut skipped_vendored = skipped.lock().unwrap().clone();
+    skipped_vendored.sort();
+
+    WalkResult {
+        files: paths,
+        skipped_vendored,
+    }
 }
 
 #[cfg(test)]
@@ -288,6 +317,62 @@ mod tests {
                 path.display()
             );
         }
+    }
+
+    #[test]
+    fn reports_the_vendored_directories_it_skips() {
+        let dir = tempfile::tempdir().unwrap();
+        vendored_project(dir.path());
+
+        let result = walk_directory_reporting(
+            dir.path(),
+            WalkOptions {
+                no_gitignore: true,
+                ..WalkOptions::new()
+            },
+        );
+
+        assert_eq!(result.skipped_vendored.len(), VENDORED_DIRS.len());
+        for name in VENDORED_DIRS {
+            assert!(
+                result.skipped_vendored.contains(&dir.path().join(name)),
+                "{name} was not reported"
+            );
+        }
+        assert!(
+            !result
+                .skipped_vendored
+                .iter()
+                .any(|path| path.ends_with("package")),
+            "the walk cannot report a directory inside a tree it pruned"
+        );
+        assert_eq!(
+            result.files,
+            walk_directory(
+                dir.path(),
+                WalkOptions {
+                    no_gitignore: true,
+                    ..WalkOptions::new()
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn reports_no_skipped_directory_when_vendored_trees_are_included() {
+        let dir = tempfile::tempdir().unwrap();
+        vendored_project(dir.path());
+
+        let result = walk_directory_reporting(
+            dir.path(),
+            WalkOptions {
+                no_gitignore: true,
+                ..WalkOptions::including_vendored()
+            },
+        );
+
+        assert!(result.skipped_vendored.is_empty());
+        assert_eq!(result.files.len(), VENDORED_DIRS.len() + 1);
     }
 
     #[test]

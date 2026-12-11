@@ -3,7 +3,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use seiri_cli::core::defs::{GraphNode, Language};
 use seiri_cli::core::resolvers::GraphBuilder;
 use seiri_cli::diff::{self, CheckRules};
-use seiri_cli::discovery::{WalkOptions, detect_project_languages, walk_directory};
+use seiri_cli::discovery::{WalkOptions, detect_project_languages, walk_directory_reporting};
 use seiri_cli::export::{self, ExportFormat};
 use seiri_cli::parsers;
 use seiri_cli::report::GraphReport;
@@ -399,13 +399,17 @@ fn build_project_graph(global: &GlobalArgs) -> Result<ProjectGraph, String> {
     }
 
     let mut language_files: HashMap<PathBuf, Language> = HashMap::new();
-    let files_to_process = walk_directory(
+    let walk = walk_directory_reporting(
         &root,
         WalkOptions {
             no_gitignore: global.no_gitignore,
             include_vendored: global.include_vendored,
         },
     );
+    if let Some(notice) = skipped_vendored_notice(&walk.skipped_vendored, verbose) {
+        println!("{notice}");
+    }
+    let files_to_process = walk.files;
     let detected_languages = detect_project_languages(&files_to_process, &mut language_files)
         .ok_or_else(|| "No supported language files found in the project".to_string())?;
 
@@ -433,6 +437,28 @@ fn build_project_graph(global: &GlobalArgs) -> Result<ProjectGraph, String> {
         graph_nodes,
         detected_languages,
     })
+}
+
+/// The notice for the vendored directories a walk left out, or `None` when it
+/// skipped none or the run is not verbose.
+///
+/// A first-party folder can carry one of those names, so the skipped ones are
+/// named rather than vanishing from the graph without a word.
+fn skipped_vendored_notice(dirs: &[PathBuf], verbose: bool) -> Option<String> {
+    if !verbose || dirs.is_empty() {
+        return None;
+    }
+
+    let mut notice = format!(
+        "Skipped {} vendored director{} (pass --include-vendored to analyze them):",
+        dirs.len(),
+        if dirs.len() == 1 { "y" } else { "ies" }
+    );
+    for dir in dirs {
+        notice.push_str(&format!("\n  {}", dir.display()));
+    }
+
+    Some(notice)
 }
 
 fn print_resolved_nodes(graph_nodes: &[GraphNode]) {
@@ -547,6 +573,7 @@ fn resolve_project_path(provided: Option<&Path>) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use seiri_cli::core::defs::FileNode;
+    use seiri_cli::discovery::walk_directory;
     use seiri_cli::layout::{self, Layout};
     use seiri_cli::parsers::cpp::parse_cpp_file;
     use seiri_cli::report::GraphReport;
@@ -1015,6 +1042,53 @@ mod tests {
         let verbose = unparsed_files_warning(&failed, true).expect("warning expected");
         assert!(verbose.contains("bad7.rs"));
         assert!(!verbose.contains("more"));
+    }
+
+    #[test]
+    fn a_verbose_run_reports_the_vendored_directories_it_skipped() {
+        let dirs = [
+            PathBuf::from("src/external"),
+            PathBuf::from("site-packages"),
+        ];
+
+        let notice = skipped_vendored_notice(&dirs, true).expect("a verbose run reports them");
+
+        assert!(
+            notice.contains("Skipped 2 vendored directories"),
+            "{notice}"
+        );
+        assert!(notice.contains("\n  src/external"), "{notice}");
+        assert!(notice.contains("\n  site-packages"), "{notice}");
+        assert!(notice.contains("--include-vendored"), "{notice}");
+    }
+
+    #[test]
+    fn a_quiet_run_or_an_empty_walk_needs_no_vendored_notice() {
+        assert!(skipped_vendored_notice(&[PathBuf::from("vendor")], false).is_none());
+        assert!(skipped_vendored_notice(&[], true).is_none());
+    }
+
+    #[test]
+    fn names_one_skipped_directory_in_the_singular() {
+        let notice = skipped_vendored_notice(&[PathBuf::from("vendor")], true).unwrap();
+        assert!(notice.contains("Skipped 1 vendored directory "), "{notice}");
+    }
+
+    #[test]
+    fn walk_and_cache_flags_parse() {
+        let args = parse(&[]).global;
+        assert!(!args.no_gitignore);
+        assert!(!args.include_vendored);
+        assert!(!args.no_cache);
+
+        assert!(parse(&["--no-gitignore"]).global.no_gitignore);
+        assert!(parse(&["--include-vendored"]).global.include_vendored);
+        assert!(parse(&["--no-cache"]).global.no_cache);
+
+        // global flags are accepted after a subcommand too
+        let args = parse(&["export", "graph.svg", "--include-vendored", "--no-cache"]).global;
+        assert!(args.include_vendored);
+        assert!(args.no_cache);
     }
 
     #[test]
