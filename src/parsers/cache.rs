@@ -86,7 +86,7 @@ fn cache_file_for(dir: &Path, project_root: &Path) -> PathBuf {
 /// A file's size and modification time, which together stand in for its
 /// contents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
+pub struct FileStamp {
     modified_secs: u64,
     modified_nanos: u32,
     size: u64,
@@ -94,7 +94,7 @@ struct FileStamp {
 
 impl FileStamp {
     /// Reads the stamp of `path`, or `None` when it cannot be read at all.
-    fn read(path: &Path) -> Option<Self> {
+    pub fn read(path: &Path) -> Option<Self> {
         let metadata = fs::metadata(path).ok()?;
         let since_epoch = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
 
@@ -111,6 +111,17 @@ impl FileStamp {
 struct CacheEntry {
     stamp: FileStamp,
     node: FileNode,
+}
+
+/// What [`ParseCache::get`] found for a file.
+#[derive(Debug)]
+pub enum CacheLookup {
+    /// The remembered parse is still current.
+    Hit(FileNode),
+    /// The file has to be parsed. `stamp` was read before the caller parsed
+    /// it, and is what [`ParseCache::record`] remembers; `None` when the file
+    /// cannot be read at all.
+    Miss(Option<FileStamp>),
 }
 
 /// Reads the bytes that make up a cache file, refusing anything malformed.
@@ -248,35 +259,32 @@ impl ParseCache {
         }
     }
 
-    /// The parsed file remembered for `path`, or `None` when the cache holds
-    /// none that is still current.
+    /// Looks up the parsed file remembered for `path`.
     ///
-    /// A hit costs a single `stat`; a miss means the caller parses the file and
-    /// hands the result to [`ParseCache::record`].
-    pub fn get(&mut self, path: &Path) -> Option<FileNode> {
+    /// A hit costs a single `stat`. A miss hands back the stamp read here, so
+    /// the caller can remember the parse against the version of the file it
+    /// actually parsed.
+    pub fn get(&mut self, path: &Path) -> CacheLookup {
         let stamp = FileStamp::read(path);
-        let (recorded, node) = self.entries.get(path).map(|e| (e.stamp, &e.node))?;
 
-        if Some(recorded) != stamp {
-            // The file has changed, or has gone away entirely, so the entry is
-            // history either way.
-            self.entries.remove(path);
-            self.dirty = true;
-            return None;
+        if let Some(entry) = self.entries.get(path) {
+            if Some(entry.stamp) == stamp {
+                self.hits += 1;
+                return CacheLookup::Hit(entry.node.clone());
+            }
+        } else {
+            return CacheLookup::Miss(stamp);
         }
 
-        self.hits += 1;
-        Some(node.clone())
+        // The file has changed, or has gone away entirely, so the entry is
+        // history either way.
+        self.entries.remove(path);
+        self.dirty = true;
+        CacheLookup::Miss(stamp)
     }
 
-    /// Remembers a freshly parsed file, so the next run can skip it.
-    ///
-    /// A file that has gone away between the parse and here is not recorded.
-    pub fn record(&mut self, path: &Path, node: &FileNode) {
-        let Some(stamp) = FileStamp::read(path) else {
-            return;
-        };
-
+    /// Remembers a file parsed from `stamp`, so the next run can skip it.
+    pub fn record(&mut self, path: &Path, stamp: FileStamp, node: &FileNode) {
         self.entries.insert(
             path.to_path_buf(),
             CacheEntry {
@@ -506,6 +514,19 @@ mod tests {
         path
     }
 
+    /// Records `node` for `path` against the stamp the file has now.
+    fn remember(cache: &mut ParseCache, path: &Path, node: &FileNode) {
+        cache.record(path, FileStamp::read(path).expect("the file exists"), node);
+    }
+
+    /// The parse `cache` holds for `path`, or `None` when it would parse it.
+    fn cached(cache: &mut ParseCache, path: &Path) -> Option<FileNode> {
+        match cache.get(path) {
+            CacheLookup::Hit(node) => Some(node),
+            CacheLookup::Miss(_) => None,
+        }
+    }
+
     #[test]
     fn picks_the_cache_dir_from_the_environment() {
         let override_dir = Some(OsString::from("/tmp/seiri-explicit"));
@@ -552,13 +573,16 @@ mod tests {
         let node = sample_node(&source);
 
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
-        assert!(cache.get(&source).is_none(), "an empty cache holds nothing");
-        cache.record(&source, &node);
+        assert!(
+            cached(&mut cache, &source).is_none(),
+            "an empty cache holds nothing"
+        );
+        remember(&mut cache, &source, &node);
         assert!(cache.save().is_some());
 
         let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
-        let cached = reloaded.get(&source).expect("the entry survives");
-        assert!(same_contents(&node, &cached));
+        let remembered = cached(&mut reloaded, &source).expect("the entry survives");
+        assert!(same_contents(&node, &remembered));
         assert_eq!(reloaded.hits(), 1);
         assert_eq!(reloaded.len(), 1);
     }
@@ -586,14 +610,14 @@ mod tests {
                 HashSet::new(),
                 HashSet::new(),
             );
-            cache.record(&path, &node);
+            remember(&mut cache, &path, &node);
         }
         cache.save();
 
         let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
         for (i, language) in languages.iter().enumerate() {
             let path = dir.path().join(format!("file{i}"));
-            assert_eq!(reloaded.get(&path).unwrap().language(), language);
+            assert_eq!(cached(&mut reloaded, &path).unwrap().language(), language);
         }
     }
 
@@ -603,7 +627,7 @@ mod tests {
         let source = write_source(dir.path(), "alpha.rs", "pub fn alpha() {}\n");
 
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
-        cache.record(&source, &sample_node(&source));
+        remember(&mut cache, &source, &sample_node(&source));
         cache.save();
 
         // A different length is enough to tell the file apart.
@@ -611,7 +635,7 @@ mod tests {
 
         let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
         assert!(
-            reloaded.get(&source).is_none(),
+            cached(&mut reloaded, &source).is_none(),
             "the edited file was reused"
         );
         assert!(reloaded.is_dirty(), "the stale entry should be dropped");
@@ -623,7 +647,7 @@ mod tests {
         let source = write_source(dir.path(), "alpha.rs", "pub fn alpha() {}\n");
 
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
-        cache.record(&source, &sample_node(&source));
+        remember(&mut cache, &source, &sample_node(&source));
         let file = cache.path().to_path_buf();
 
         // Same bytes, newer timestamp. The stamp is what stands in for the
@@ -634,7 +658,35 @@ mod tests {
         fs::write(&file, encode(dir.path(), &entries).unwrap()).unwrap();
 
         let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
-        assert!(reloaded.get(&source).is_none(), "a moved mtime was reused");
+        assert!(
+            cached(&mut reloaded, &source).is_none(),
+            "a moved mtime was reused"
+        );
+    }
+
+    #[test]
+    fn remembers_the_stamp_taken_before_the_parse() {
+        let dir = TempDir::new().unwrap();
+        let source = write_source(dir.path(), "alpha.rs", "pub fn alpha() {}\n");
+        let node = sample_node(&source);
+
+        let mut cache = ParseCache::load_from(dir.path(), dir.path());
+        let stamp = match cache.get(&source) {
+            CacheLookup::Miss(stamp) => stamp.expect("the file is readable"),
+            CacheLookup::Hit(_) => panic!("an empty cache holds nothing"),
+        };
+
+        // The file is saved while the scan is still running, so the parse
+        // describes older bytes than the file holds now.
+        fs::write(&source, "pub fn alpha() { } // saved during the scan\n").unwrap();
+        cache.record(&source, stamp, &node);
+        cache.save();
+
+        let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
+        assert!(
+            cached(&mut reloaded, &source).is_none(),
+            "a parse of older bytes was stored under the newer stamp"
+        );
     }
 
     #[test]
@@ -643,7 +695,7 @@ mod tests {
         let source = write_source(dir.path(), "alpha.rs", "pub fn alpha() {}\n");
 
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
-        cache.record(&source, &sample_node(&source));
+        remember(&mut cache, &source, &sample_node(&source));
         let file = cache.path().to_path_buf();
         cache.save();
 
@@ -654,7 +706,7 @@ mod tests {
         fs::write(&file, &bytes).unwrap();
 
         let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
-        assert!(reloaded.get(&source).is_none());
+        assert!(cached(&mut reloaded, &source).is_none());
         assert!(reloaded.is_empty(), "an unknown format is not adopted");
     }
 
@@ -664,7 +716,7 @@ mod tests {
         let source = write_source(dir.path(), "alpha.rs", "pub fn alpha() {}\n");
 
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
-        cache.record(&source, &sample_node(&source));
+        remember(&mut cache, &source, &sample_node(&source));
         let file = cache.path().to_path_buf();
         cache.save();
 
@@ -691,7 +743,7 @@ mod tests {
 
         for damage in damages {
             let mut cache = ParseCache::load_from(dir.path(), dir.path());
-            cache.record(&source, &sample_node(&source));
+            remember(&mut cache, &source, &sample_node(&source));
             let file = cache.path().to_path_buf();
             cache.save();
 
@@ -701,7 +753,7 @@ mod tests {
 
             let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
             assert!(
-                reloaded.get(&source).is_none(),
+                cached(&mut reloaded, &source).is_none(),
                 "a damaged cache was trusted"
             );
         }
@@ -717,7 +769,7 @@ mod tests {
         let source = write_source(&first, "alpha.rs", "pub fn alpha() {}\n");
 
         let mut cache = ParseCache::load_from(&first, dir.path());
-        cache.record(&source, &sample_node(&source));
+        remember(&mut cache, &source, &sample_node(&source));
         cache.save();
 
         let other = ParseCache::load_from(&second, dir.path());
@@ -737,12 +789,12 @@ mod tests {
         assert!(!cache.is_dirty());
         assert!(cache.save().is_none(), "an empty cache writes nothing");
 
-        cache.record(&source, &sample_node(&source));
+        remember(&mut cache, &source, &sample_node(&source));
         assert!(cache.save().is_some());
         let written_at = fs::metadata(cache.path()).unwrap().modified().unwrap();
 
         let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
-        assert!(reloaded.get(&source).is_some());
+        assert!(cached(&mut reloaded, &source).is_some());
         assert!(!reloaded.is_dirty(), "a pure hit changes nothing");
         assert!(reloaded.save().is_none());
         assert_eq!(
@@ -759,32 +811,36 @@ mod tests {
         let removed = write_source(dir.path(), "removed.rs", "pub fn removed() {}\n");
 
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
-        cache.record(&kept, &sample_node(&kept));
-        cache.record(&removed, &sample_node(&removed));
+        remember(&mut cache, &kept, &sample_node(&kept));
+        remember(&mut cache, &removed, &sample_node(&removed));
         cache.save();
 
         fs::remove_file(&removed).unwrap();
 
         let mut reloaded = ParseCache::load_from(dir.path(), dir.path());
-        assert!(reloaded.get(&kept).is_some());
-        assert!(reloaded.get(&removed).is_none());
+        assert!(cached(&mut reloaded, &kept).is_some());
+        assert!(cached(&mut reloaded, &removed).is_none());
         reloaded.save();
 
         let mut after = ParseCache::load_from(dir.path(), dir.path());
-        assert!(after.get(&kept).is_some());
+        assert!(cached(&mut after, &kept).is_some());
         assert_eq!(after.len(), 1, "the deleted file lingers in the cache");
     }
 
     #[test]
-    fn ignores_a_file_that_vanished_before_it_was_recorded() {
+    fn offers_no_stamp_for_a_file_that_is_gone() {
         let dir = TempDir::new().unwrap();
         let source = dir.path().join("alpha.rs");
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
 
-        cache.record(&source, &sample_node(&source));
-
+        match cache.get(&source) {
+            CacheLookup::Miss(stamp) => assert!(
+                stamp.is_none(),
+                "a file that cannot be read has no stamp to record"
+            ),
+            CacheLookup::Hit(_) => panic!("an empty cache holds nothing"),
+        }
         assert!(cache.is_empty());
-        assert!(!cache.is_dirty());
     }
 
     #[test]
@@ -793,7 +849,7 @@ mod tests {
         let source = write_source(dir.path(), "alpha.cpp", "int alpha() { return 0; }\n");
         let node = sample_node(&source);
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
-        cache.record(&source, &node);
+        remember(&mut cache, &source, &node);
 
         // Sets have no order of their own, so the encoding has to impose one.
         assert_eq!(
@@ -808,7 +864,7 @@ mod tests {
         let source = write_source(dir.path(), "alpha.rs", "pub fn alpha() {}\n");
 
         let mut cache = ParseCache::load_from(dir.path(), dir.path());
-        cache.record(&source, &sample_node(&source));
+        remember(&mut cache, &source, &sample_node(&source));
         cache.save();
         cache.save();
 

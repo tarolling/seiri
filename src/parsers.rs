@@ -13,7 +13,7 @@ pub mod python;
 pub mod rust;
 pub mod typescript;
 
-pub use cache::ParseCache;
+pub use cache::{CacheLookup, FileStamp, ParseCache};
 
 /// Helper function to extract text from a node.
 ///
@@ -222,31 +222,34 @@ where
     let mut missing = Vec::new();
     for path in language_files.keys() {
         match cache.get(path) {
-            Some(node) => {
+            CacheLookup::Hit(node) => {
                 on_file_parsed();
                 results.push((path.to_path_buf(), Some(node)));
             }
-            None => missing.push(path),
+            CacheLookup::Miss(stamp) => missing.push((path, stamp)),
         }
     }
 
+    // The stamp comes from the lookup above, not from after the parse, so a
+    // file saved while it is being scanned is not remembered under the newer
+    // stamp with the older parse.
     let parsed = missing
-        .par_iter()
-        .map(|&path| {
+        .into_par_iter()
+        .map(|(path, stamp)| {
             let node = parse_file(path, language_files[path]);
             if node.is_some() {
                 on_file_parsed();
             }
-            (path.to_path_buf(), node)
+            (path.to_path_buf(), stamp, node)
         })
         .collect::<Vec<_>>();
 
-    for (path, node) in &parsed {
-        if let Some(node) = node {
-            cache.record(path, node);
+    for (path, stamp, node) in &parsed {
+        if let (Some(node), Some(stamp)) = (node, stamp) {
+            cache.record(path, *stamp, node);
         }
     }
-    results.extend(parsed);
+    results.extend(parsed.into_iter().map(|(path, _, node)| (path, node)));
 
     split_results(results)
 }
@@ -634,7 +637,10 @@ mod tests {
 
         // a file that never parsed must not be cached as if it had
         let mut warm = ParseCache::load_from(dir.path(), &cache_dir);
-        assert!(warm.get(&missing).is_none(), "a missing file was cached");
+        assert!(
+            matches!(warm.get(&missing), CacheLookup::Miss(_)),
+            "a missing file was cached"
+        );
         assert_eq!(warm.len(), language_files.len() - 1);
     }
 
