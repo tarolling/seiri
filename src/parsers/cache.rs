@@ -41,21 +41,22 @@ pub fn cache_dir() -> Option<PathBuf> {
         env::var_os("SEIRI_CACHE_DIR"),
         env::var_os("XDG_CACHE_HOME"),
         env::var_os("HOME"),
+        env::var_os("LOCALAPPDATA"),
     )
 }
 
 /// Picks the cache directory from the environment variables that name one,
 /// most explicit first.
 ///
-/// A directory only counts when the current user owns it, so nothing another
-/// process owns (the system temp directory, say) can be read or overwritten
-/// through a planted symlink. An empty variable is treated as unset, so an
-/// exported-but-blank one cannot turn the cache into a relative path. Returns
-/// `None` when the environment names none.
+/// An empty variable is treated as unset, so an exported-but-blank one cannot
+/// turn the cache into a relative path. `local_app_data` is the last resort,
+/// because a plain Windows shell sets it where it sets no `HOME`. Returns
+/// `None` when the environment names no directory.
 fn cache_dir_from(
     override_dir: Option<OsString>,
     xdg_cache_home: Option<OsString>,
     home: Option<OsString>,
+    local_app_data: Option<OsString>,
 ) -> Option<PathBuf> {
     let named = |value: Option<OsString>| value.filter(|value| !value.is_empty());
 
@@ -65,7 +66,10 @@ fn cache_dir_from(
     if let Some(dir) = named(xdg_cache_home) {
         return Some(PathBuf::from(dir).join("seiri"));
     }
-    named(home).map(|home| PathBuf::from(home).join(".cache").join("seiri"))
+    if let Some(home) = named(home) {
+        return Some(PathBuf::from(home).join(".cache").join("seiri"));
+    }
+    named(local_app_data).map(|dir| PathBuf::from(dir).join("seiri"))
 }
 
 /// The cache file for `project_root` inside `dir`.
@@ -532,37 +536,53 @@ mod tests {
         let override_dir = Some(OsString::from("/tmp/seiri-explicit"));
         let xdg = Some(OsString::from("/home/user/.xdg"));
         let home = Some(OsString::from("/home/user"));
+        let local_app_data = Some(OsString::from("C:\\Users\\user\\AppData\\Local"));
 
         assert_eq!(
-            cache_dir_from(override_dir.clone(), xdg.clone(), home.clone()),
+            cache_dir_from(
+                override_dir.clone(),
+                xdg.clone(),
+                home.clone(),
+                local_app_data.clone()
+            ),
             Some(PathBuf::from("/tmp/seiri-explicit"))
         );
         assert_eq!(
-            cache_dir_from(None, xdg.clone(), home.clone()),
+            cache_dir_from(None, xdg.clone(), home.clone(), local_app_data.clone()),
             Some(PathBuf::from("/home/user/.xdg/seiri"))
         );
         assert_eq!(
-            cache_dir_from(None, None, home),
+            cache_dir_from(None, None, home.clone(), local_app_data.clone()),
             Some(PathBuf::from("/home/user/.cache/seiri"))
+        );
+        assert_eq!(
+            cache_dir_from(None, None, None, local_app_data),
+            Some(PathBuf::from("C:\\Users\\user\\AppData\\Local").join("seiri")),
+            "a Windows shell usually sets LOCALAPPDATA where it sets no HOME"
         );
     }
 
     #[test]
     fn has_no_cache_dir_without_one_of_its_own() {
         assert_eq!(
-            cache_dir_from(None, None, None),
+            cache_dir_from(None, None, None, None),
             None,
-            "an environment naming no user-owned directory must not fall back to a shared one"
+            "an environment naming no directory must not fall back to a shared one"
         );
         assert_eq!(
-            cache_dir_from(Some(OsString::new()), None, None),
+            cache_dir_from(Some(OsString::new()), None, None, None),
             None,
             "an exported but blank variable names no directory"
         );
         assert_eq!(
-            cache_dir_from(None, None, Some(OsString::new())),
+            cache_dir_from(None, None, Some(OsString::new()), None),
             None,
             "an exported but blank HOME names no directory"
+        );
+        assert_eq!(
+            cache_dir_from(None, None, None, Some(OsString::new())),
+            None,
+            "an exported but blank LOCALAPPDATA names no directory"
         );
     }
 
