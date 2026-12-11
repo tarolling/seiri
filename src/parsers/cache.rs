@@ -28,6 +28,22 @@ const FORMAT_VERSION: u32 = 1;
 /// release that parses differently never reuses an older run's results.
 const CACHE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// A hash of the parser sources this binary was built from, set by `build.rs`.
+const PARSER_FINGERPRINT: &str = env!("SEIRI_PARSER_FINGERPRINT");
+
+/// The key a cache is only good for.
+///
+/// A release keys on the crate version alone. A development build also mixes in
+/// the parser fingerprint, so a contributor who changes a parser gets fresh
+/// results without passing `--no-cache`.
+fn cache_key() -> String {
+    if cfg!(debug_assertions) {
+        format!("{CACHE_VERSION}+{PARSER_FINGERPRINT}")
+    } else {
+        CACHE_VERSION.to_string()
+    }
+}
+
 /// Largest cache seiri will write, so scanning a large monorepo cannot fill up
 /// a disk. A project over this size is simply rescanned on every run.
 const MAX_CACHE_BYTES: usize = 512 * 1024 * 1024;
@@ -373,7 +389,7 @@ fn decode(bytes: &[u8], project_root: &Path) -> Option<HashMap<PathBuf, CacheEnt
     if reader.take(MAGIC.len())? != MAGIC {
         return None;
     }
-    if reader.u32()? != FORMAT_VERSION || reader.string()? != CACHE_VERSION {
+    if reader.u32()? != FORMAT_VERSION || reader.string()? != cache_key() {
         return None;
     }
     if PathBuf::from(reader.string()?) != project_root {
@@ -418,7 +434,7 @@ fn encode(project_root: &Path, entries: &HashMap<PathBuf, CacheEntry>) -> Option
     let mut writer = Writer::with_capacity(entries.len() * 512);
     writer.bytes.extend_from_slice(MAGIC);
     writer.u32(FORMAT_VERSION);
-    writer.string(CACHE_VERSION);
+    writer.string(&cache_key());
     writer.string(&project_root.to_string_lossy());
     writer.u32(u32::try_from(entries.len()).ok()?);
 
@@ -726,6 +742,19 @@ mod tests {
             cached(&mut reloaded, &source).is_none(),
             "a parse of older bytes was stored under the newer stamp"
         );
+    }
+
+    #[test]
+    fn keys_a_development_build_by_its_parser_sources() {
+        assert!(cache_key().starts_with(CACHE_VERSION));
+        assert!(!PARSER_FINGERPRINT.is_empty());
+        if cfg!(debug_assertions) {
+            assert_ne!(
+                cache_key(),
+                CACHE_VERSION,
+                "a development build must not reuse a release's cache"
+            );
+        }
     }
 
     #[test]
