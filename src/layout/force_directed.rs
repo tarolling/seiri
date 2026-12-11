@@ -621,16 +621,15 @@ mod tests {
         graph
     }
 
-    /// Coarse performance regression guard: a ~1000 node graph with a
-    /// realistic amount of edges must not cost far more than the same
-    /// simulation on a much smaller graph. This is deliberately loose (not a
-    /// precise benchmark) to avoid flaking on slow/shared CI runners: it
-    /// compares two sizes rather than the clock, because contention slows
-    /// both measurements by the same factor, whereas an absolute wall-clock
-    /// budget fails for reasons that have nothing to do with the layout. It
-    /// exists to catch a regression that loses parallelization entirely or
-    /// introduces a worse complexity class, per the 500-1000+ file
-    /// performance requirement for this layout.
+    /// Coarse performance regression guard for the 500-1000+ node target.
+    ///
+    /// Two checks: the large run compared with a much smaller one catches a
+    /// worse growth rate, and a loose absolute ceiling catches a uniform
+    /// slowdown, such as losing rayon's parallelism, which the ratio cannot
+    /// see. Both are deliberately generous (this is not a benchmark) so a
+    /// slow or shared CI runner does not fail them. The small run is repeated
+    /// and the fastest taken, because it takes only milliseconds and rayon's
+    /// warm-up would otherwise inflate the denominator.
     #[test]
     // wall-clock budgets are meaningless under coverage instrumentation
     #[cfg_attr(tarpaulin, ignore)]
@@ -643,6 +642,11 @@ mod tests {
         /// land well below the quadratic one (around 30x for these
         /// sizes), and slack absorbs a loaded machine.
         const MAX_QUADRATIC_SLACK: f64 = 1.5;
+        /// Ceiling for the large run on its own. A lost-parallelism regression
+        /// multiplies the time by the core count, which is well past this.
+        const MAX_LARGE_SECONDS: f64 = 60.0;
+        /// Repetitions of the small run whose fastest time is compared.
+        const SMALL_RUNS: usize = 3;
 
         let layout = ForceDirectedLayout::new(ForceDirectedConfig::default());
         let expected_ratio = ((LARGE * LARGE) as f64) / ((SMALL * SMALL) as f64);
@@ -653,7 +657,14 @@ mod tests {
             let positions = layout.layout(&graph);
             (start.elapsed().as_secs_f64(), positions)
         };
-        let (small_time, small_positions) = measure(SMALL);
+
+        let mut small_positions = HashMap::new();
+        let mut small_time = f64::INFINITY;
+        for _ in 0..SMALL_RUNS {
+            let (time, positions) = measure(SMALL);
+            small_time = small_time.min(time);
+            small_positions = positions;
+        }
         let (large_time, large_positions) = measure(LARGE);
 
         assert_eq!(small_positions.len(), SMALL);
@@ -661,6 +672,11 @@ mod tests {
         for (x, y) in large_positions.values() {
             assert!(x.is_finite() && y.is_finite());
         }
+
+        assert!(
+            large_time <= MAX_LARGE_SECONDS,
+            "{LARGE}-node layout took {large_time:.1}s, past the {MAX_LARGE_SECONDS:.0}s budget"
+        );
 
         let ratio = large_time / small_time;
         assert!(
