@@ -1,7 +1,7 @@
 //! End-to-end tests for which Java imports and type uses become graph edges.
 
 use seiri_cli::core::resolvers::GraphBuilder;
-use seiri_cli::discovery::{detect_project_languages, walk_directory};
+use seiri_cli::discovery::{WalkOptions, detect_project_languages, walk_directory};
 use seiri_cli::parsers::parse_all_parallel;
 use std::collections::HashMap;
 use std::fs;
@@ -24,7 +24,7 @@ fn project(files: &[(&str, &str)]) -> TempDir {
 fn edges(project: &Path) -> Vec<String> {
     let root = dunce::canonicalize(project).unwrap();
     let mut language_files = HashMap::new();
-    let files = walk_directory(&root, false);
+    let files = walk_directory(&root, WalkOptions::new());
     detect_project_languages(&files, &mut language_files).expect("project has Java files");
 
     let outcome = parse_all_parallel(&language_files, || {});
