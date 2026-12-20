@@ -39,19 +39,20 @@ jobs:
           mdbook-mermaid install docs
           mdbook build docs
 
+      # Forks have no GitHub Pages site, so only the upstream repository publishes.
       - name: Configure Pages
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !github.event.repository.fork
         uses: actions/configure-pages@v6
 
       - name: Upload Pages artifact
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !github.event.repository.fork
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs/book
 
   deploy:
     name: Deploy
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !github.event.repository.fork
     needs: build
     runs-on: ubuntu-latest
     permissions:
