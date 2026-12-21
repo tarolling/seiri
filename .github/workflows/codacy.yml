@@ -24,6 +24,12 @@ jobs:
       security-events: write # for github/codeql-action/upload-sarif to upload SARIF results
       actions: read # only required for a private repository by github/codeql-action/upload-sarif to get the Action run status
     name: Codacy Security Scan
+    # Secrets are withheld from forks, and without CODACY_PROJECT_TOKEN Codacy emits more SARIF runs
+    # than code scanning accepts, so skip forks' own runs and pull requests from forks.
+    if: >-
+      !github.event.repository.fork &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
